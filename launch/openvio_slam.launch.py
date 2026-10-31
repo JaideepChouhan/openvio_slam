@@ -58,10 +58,10 @@ def generate_launch_description():
         # ── Camera intrinsics (LANDSCAPE 640×480 calibration) ────────────
         DeclareLaunchArgument('calib_width',  default_value='640'),
         DeclareLaunchArgument('calib_height', default_value='480'),
-        DeclareLaunchArgument('fx', default_value='518.533'),
-        DeclareLaunchArgument('fy', default_value='519.433'),
-        DeclareLaunchArgument('cx', default_value='320.224'),
-        DeclareLaunchArgument('cy', default_value='242.973'),
+        DeclareLaunchArgument('fx', default_value='517.177'),
+        DeclareLaunchArgument('fy', default_value='518.120'),
+        DeclareLaunchArgument('cx', default_value='320.543'),
+        DeclareLaunchArgument('cy', default_value='240.854'),
 
         # ── Network ──────────────────────────────────────────────────────
         DeclareLaunchArgument('rosbridge_port', default_value='9090'),
@@ -142,6 +142,7 @@ def generate_launch_description():
             'gyro_noise':     0.005,
             'accel_noise':    0.085,
             'port_retry_sec': 3.0,
+            'accel_scale':    0.9405,
         }],
         arguments=['--ros-args', '--log-level', log_level],
     )

@@ -97,6 +97,10 @@ class WebControllerNode(Node):
 
         # ── Shared state ──────────────────────────────────────────────────────
         self._ws_clients  = set()
+        self._img_send_pending = False ############
+        self._img_send_lock = threading.Lock() #########
+        self._imu_last_push = 0.0 #############
+        self._mag_last_push = 0.0   #########
         self._ws_lock     = threading.Lock()
         self._loop        = None          # asyncio event loop (set in thread 2)
         self._servers_up  = threading.Event()
@@ -307,6 +311,21 @@ class WebControllerNode(Node):
                 self._loop.create_task,
                 self._broadcast(payload))
 
+    def _push_image(self, payload: str):
+        """Same as _push, but clears the image-pending flag once the WS
+        send has actually completed (not just when scheduled)."""
+        if self._loop and not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(
+                self._loop.create_task,
+                self._broadcast_image(payload))
+
+    async def _broadcast_image(self, payload: str):
+        try:
+            await self._broadcast(payload)
+        finally:
+            with self._img_send_lock:
+                self._img_send_pending = False
+
     async def _broadcast(self, payload: str):
         with self._ws_lock:
             clients = set(self._ws_clients)
@@ -322,6 +341,16 @@ class WebControllerNode(Node):
         now = time.time()
         if now - self._last_cam_time < self._cam_interval:
             return
+
+        # Backpressure: if the previous image hasn't finished sending,
+        # drop this one. The flag is cleared by _broadcast_image() after
+        # the WS send completes. Without this, when the browser is slow
+        # the sends pile up and the dashboard falls minutes behind.
+        with self._img_send_lock:
+            if self._img_send_pending:
+                return
+            self._img_send_pending = True
+
         self._last_cam_time = now
 
         try:
@@ -337,7 +366,7 @@ class WebControllerNode(Node):
             else:
                 b64 = base64.b64encode(bytes(msg.data)).decode()
 
-            self._push(json.dumps({
+            self._push_image(json.dumps({
                 'type': 'image',
                 'data': b64,
                 'stamp': now,
@@ -345,10 +374,20 @@ class WebControllerNode(Node):
                 'h': h,
             }))
         except Exception as e:
+            with self._img_send_lock:
+                self._img_send_pending = False
             self.get_logger().error(
                 f"Image encode: {e}", throttle_duration_sec=5.0)
 
     def _cb_imu(self, msg: Imu):
+        # Rate-limit to 20 Hz. The dashboard only plots a rolling window;
+        # sending all 100 Hz samples floods the WebSocket and starves the
+        # image stream. 20 Hz is visually indistinguishable on the chart.
+        now = time.time()
+        if now - self._imu_last_push < 0.05:
+            return
+        self._imu_last_push = now
+
         self._push(json.dumps({
             'type': 'imu',
             'gx':   round(msg.angular_velocity.x,    4),
@@ -357,10 +396,16 @@ class WebControllerNode(Node):
             'ax':   round(msg.linear_acceleration.x, 4),
             'ay':   round(msg.linear_acceleration.y, 4),
             'az':   round(msg.linear_acceleration.z, 4),
-            'stamp': time.time(),
+            'stamp': now,
         }))
 
     def _cb_mag(self, msg: MagneticField):
+        # Same rate limit as IMU: 20 Hz is plenty for a compass readout.
+        now = time.time()
+        if now - self._mag_last_push < 0.05:
+            return
+        self._mag_last_push = now
+
         mx = msg.magnetic_field.x * 1e6
         my = msg.magnetic_field.y * 1e6
         mz = msg.magnetic_field.z * 1e6
@@ -371,7 +416,7 @@ class WebControllerNode(Node):
             'my':      round(my, 3),
             'mz':      round(mz, 3),
             'heading': round(heading_deg, 2),
-            'stamp':   time.time(),
+            'stamp':   now,
         }))
 
     def _cb_odom(self, msg: Odometry):

@@ -3,10 +3,10 @@
 # ============================================================
 
 frontend:
-  n_features:         150
+  n_features:         80 #150 to 80
   grid_rows:          4
   grid_cols:          5
-  min_features:       80
+  min_features:       50 #80 to 50
   min_track_length:   3
   fast_threshold:     25
   scale_factor:       1.2
@@ -21,7 +21,7 @@ imu:
   gyro_noise:       0.005      # rad/s/√Hz, MPU-9250 range
   accel_noise:      0.085      # m/s²/√Hz
   gyro_bias_walk:   0.0001
-  accel_bias_walk:  0.221
+  accel_bias_walk:  0.001
   gravity:          9.81
   frame_id:         "imu_link"
   rate_hz:          100

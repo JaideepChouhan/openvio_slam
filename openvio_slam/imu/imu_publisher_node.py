@@ -106,6 +106,7 @@ class IMUPublisherNode(Node):
         self.declare_parameter('gyro_noise',     0.005)
         self.declare_parameter('accel_noise',    0.085)
         self.declare_parameter('port_retry_sec', 3.0)
+        self.declare_parameter('accel_scale',    1.0)
 
         self._port       = self.get_parameter('serial_port').value
         self._baud       = self.get_parameter('baud_rate').value
@@ -113,6 +114,7 @@ class IMUPublisherNode(Node):
         self._frame_id   = self.get_parameter('frame_id').value
         self._gyro_noise = self.get_parameter('gyro_noise').value
         self._accel_noise= self.get_parameter('accel_noise').value
+        self._accel_scale = float(self.get_parameter('accel_scale').value)
         self._retry_sec  = self.get_parameter('port_retry_sec').value
 
         # Covariance diagonals: σ² = noise_density² × sample_rate
@@ -317,9 +319,9 @@ class IMUPublisherNode(Node):
         imu.angular_velocity.y = float(gy)
         imu.angular_velocity.z = float(gz)
 
-        imu.linear_acceleration.x = float(ax)
-        imu.linear_acceleration.y = float(ay)
-        imu.linear_acceleration.z = float(az)
+        imu.linear_acceleration.x = float(ax) * self._accel_scale
+        imu.linear_acceleration.y = float(ay) * self._accel_scale
+        imu.linear_acceleration.z = float(az) * self._accel_scale
 
         # Orientation unknown (MSCKF will estimate it)
         imu.orientation_covariance[0] = -1.0

@@ -3,11 +3,13 @@ extrinsic:
     - [1.0, 0.0, 0.0]
     - [0.0, 1.0, 0.0]
     - [0.0, 0.0, 1.0]
-  p_IC: [0.0, 0.0, 0.0]
-  comment: "IMU = Arduino MPU-9250 mounted flat. p_IC = camera position in IMU frame (m). Measure with ruler. Positive X = forward, Y = left, Z = up."
+  p_IC: [0.10, 0.00, 0.05]
+  comment: "Camera position in IMU frame. Must match the launch file's
+            base_link→camera_link TF plus imu_link→base_link (identity).
+            Change here AND in the launch file if you move the camera."
 
 calibration_info:
-  timestamp: '2026-08-28T00:00:00'
+  timestamp: '2026-10-14T00:00:00'
   n_frames_used: 0
   board_size: 'not calibrated'
   square_size_m: 0.0

@@ -109,7 +109,7 @@ class VIOInitializer:
         self._init_bias_g = mean_gyro.copy()
 
         g_body = mean_accel / accel_mag
-        roll  = np.arctan2(g_body[1], -g_body[2])
+        roll  = np.arctan2(g_body[1], g_body[2])  #changed the sign from minus to plus in g_body[2]
         pitch = np.arctan2(-g_body[0], np.sqrt(g_body[1]**2 + g_body[2]**2))
 
         Rx = exp_map(np.array([roll, 0, 0]))

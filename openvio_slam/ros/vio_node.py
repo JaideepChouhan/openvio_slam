@@ -133,6 +133,7 @@ class OpenVIOSLAMNode(Node):
         self._map_pub_timer = self.create_timer(0.5, self._timer_publish_map_points)
 
         self._frame_times = []
+        self._img_dropped = 0
         self._n_imu = 0
         self._init_accel_buffer = []  # for gravity alignment during static init
 
@@ -425,28 +426,44 @@ class OpenVIOSLAMNode(Node):
                 self._msckf.state.v_GI = np.zeros(3)
 
     def _image_callback(self, msg: Image):
+        """Minimal-work callback. The heavy decoding/undistortion happens
+        in the worker thread, so the executor thread is free to service
+        the IMU callback at full rate.
+
+        The queue has maxsize=2, so if the worker is behind we drop the
+        incoming frame immediately. This is correct: for VIO, a stale
+        camera frame is worse than no camera frame — the IMU carries the
+        propagation in between, and we pick up the next fresh frame.
+        """
         if not self._camera_ready:
             return
         try:
-            h, w = msg.height, msg.width
-            bgr = np.frombuffer(msg.data, dtype=np.uint8).reshape(h, w, 3)
-            # Fast NEON-optimised grayscale conversion
-            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-            # Non-blocking push into the queue (blocks only if full)
-            gray_undist = self._camera_model.undistort_image(gray)
-            self._img_queue.put((msg.header.stamp, gray_undist))
+            # Pass the raw ROS message through; do NOT decode here.
+            self._img_queue.put_nowait(msg)
         except queue.Full:
-            self.get_logger().warn("Image queue full – dropping frame", throttle_duration_sec=1.0)
-        except Exception as e:
-            self.get_logger().error(f"Image decode error: {e}")
+            # Dropped. The status counter below lets us see how often.
+            self._img_dropped += 1
 
-    # ── Image worker (blocking) ──────────────────────────────────────────────
     def _image_worker(self):
-        """Blocking loop that processes frames as soon as they arrive."""
+        """Blocking loop. On each wakeup, drain the queue and process only
+        the freshest frame. Any older frames are stale — for VIO, an image
+        that is 150 ms old is worse than no image, because the IMU has
+        already integrated past its true pose."""
         while True:
-            stamp, gray = self._img_queue.get()  # blocks until next frame
+            msg = self._img_queue.get()  # blocks until at least one frame
+            # Drain any queued frames, keep only the newest
+            while True:
+                try:
+                    msg = self._img_queue.get_nowait()
+                    self._img_dropped += 1
+                except queue.Empty:
+                    break
             try:
-                self._process_frame(stamp, gray)
+                h, w = msg.height, msg.width
+                bgr = np.frombuffer(msg.data, dtype=np.uint8).reshape(h, w, 3)
+                gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                gray_undist = self._camera_model.undistort_image(gray)
+                self._process_frame(msg.header.stamp, gray_undist)
             except Exception as e:
                 import traceback
                 self.get_logger().error(
@@ -600,8 +617,15 @@ class OpenVIOSLAMNode(Node):
             f"|v|={np.linalg.norm(init_state['v_GI']):.2f} m/s")
 
     def _align_gravity_with_buffer(self):
-        """Rotate the current state so that the measured gravity (from buffer)
-        aligns with the world's [0,0,-g] direction."""
+        """Rotate the state so the measured gravity direction aligns with
+        world +Z (up).
+
+        Convention:
+          - Accelerometer at rest measures the *reaction* to gravity, so a
+            level IMU reads +Z in its own frame.
+          - q_GI stores the body-to-world rotation (i.e. R_GI @ v_body = v_world).
+          - We therefore want R_GI @ gravity_dir_body = [0, 0, +1].
+        """
         if len(self._init_accel_buffer) < 10:
             self.get_logger().warn("Not enough static IMU samples; skipping gravity alignment.")
             return
@@ -611,30 +635,39 @@ class OpenVIOSLAMNode(Node):
         if g < 1e-3:
             return
 
-        gravity_dir = mean_accel / g   # unit vector in IMU frame
-        world_gravity = np.array([0.0, 0.0, -1.0])  # we want gravity to point down
+        gravity_dir = mean_accel / g                 # unit vector, body frame
+        world_up    = np.array([0.0, 0.0, 1.0])      # world +Z
 
-        # Compute rotation R that maps gravity_dir → world_gravity
-        v = np.cross(gravity_dir, world_gravity)
+        v = np.cross(gravity_dir, world_up)
         s = np.linalg.norm(v)
-        c = np.dot(gravity_dir, world_gravity)
+        c = float(np.dot(gravity_dir, world_up))
+
         if s > 1e-6:
             vx = np.array([[0, -v[2], v[1]],
                            [v[2], 0, -v[0]],
                            [-v[1], v[0], 0]])
             R = np.eye(3) + vx + (vx @ vx) * ((1 - c) / (s * s))
+        elif c > 0:
+            R = np.eye(3)                            # already aligned
         else:
-            R = np.eye(3)   # already aligned or exactly opposite
+            R = np.eye(3)                            # opposite — leave alone
+            R[2, 2] = -1.0
 
-        # Get current quaternion, rotate it, and write back
-        old_q = self._msckf.state.q_GI   # quaternion (w, x, y, z)
-        old_R = quat_to_rot(old_q)       # convert to rotation matrix
-        new_R = R @ old_R                # apply alignment rotation
-        new_q = rot_to_quat(new_R)       # convert back to quaternion
-        self._msckf.state.q_GI = new_q   # set the new orientation
+        # Replace the state orientation. R is already the full body→world
+        # rotation that maps the measured gravity direction to world up.
+        # Composing it with the current orientation (which the initializer
+        # set from the same accelerometer data) would double-apply the tilt.
+        self._msckf.state.q_GI = rot_to_quat(R)
 
-        self.get_logger().info(f"Gravity aligned using {len(self._init_accel_buffer)} static samples.")
-    
+        # Diagnostic — angle should be < 10° for a level robot
+        import math as _m
+        trace = R[0, 0] + R[1, 1] + R[2, 2]
+        angle_deg = _m.degrees(_m.acos(max(-1.0, min(1.0, (trace - 1) / 2))))
+        self.get_logger().info(
+            f"Gravity aligned using {len(self._init_accel_buffer)} static samples. "
+            f"|accel|={g:.3f} m/s², alignment angle={angle_deg:.2f}°, "
+            f"R_align diag=({R[0,0]:.3f}, {R[1,1]:.3f}, {R[2,2]:.3f})")
+
     # ── Triangulation ───────────────────────────────────────────────────────
     def _triangulate_and_store(self, marginalized_features: list, cam_window: list):
         """Triangulate new map points. Uses a pre-built camera dictionary for speed."""
@@ -883,6 +916,7 @@ class OpenVIOSLAMNode(Node):
             f"  Frames: {self._frame_id} | Avg: {avg_ms:.1f}ms | "
             f"Features: {n_feats} | MapPts: {n_map} | "
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
+            f"Drop: {self._img_dropped} | "
             f"IMU: {self._n_imu} ({imu_hz:.0f}Hz) | "
             f"ZUPT(imu={'Y' if zupt_imu else 'n'},"
             f"flow={self._last_visual_flow_px:.1f}px,"
