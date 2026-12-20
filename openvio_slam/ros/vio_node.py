@@ -3,35 +3,8 @@
 ros/vio_node.py — OpenVIO‑SLAM (Pi‑5 Optimised)
 ================================================
 
-Performance‑oriented rewrite for Raspberry Pi 5 CPU‑only deployment.
-
-Revision 3 — fixes found in second test run:
-  BUG: ZUPT and planar corrections were applied inside _process_frame(),
-  which only runs when a camera frame arrives (~10 fps). Between frames,
-  _imu_callback() kept propagating the state with zero corrections. If the
-  camera was blocked, dropped, or lagging, IMU propagation ran completely
-  unconstrained — any residual gravity / bias error integrated freely and
-  the position blew up to hundreds or thousands of meters (observed: -Z
-  explosion while camera blocked, then random teleport on reconnect).
-  FIX: ZUPT and planar are now applied inside _imu_callback() every IMU
-  sample (~40-100 Hz depending on phone), completely independent of whether
-  a camera frame has arrived. The visual-flow gate state persists between
-  IMU samples — it's updated each time a frame IS processed and reused for
-  all subsequent IMU samples until the next frame. This is the standard
-  design used in OpenVINS, MSCKF-VIO, and ROVIO.
-
-Revision 2 — fixes from first test run:
-  1. IMU integration used a hardcoded dt=0.005 (assumed perfect 200 Hz).
-     Phone-over-WiFi IMU streams are not evenly spaced — real per-sample dt
-     is now computed from message timestamps with clamping and guards.
-  2. ZUPT fired during constant-velocity straight-line motion because
-     gyro+accel variance cannot detect this case (no rotation, no net
-     acceleration looks identical to "parked"). Now additionally gated on
-     tracked-feature optical flow.
-  3. Map-point ring buffer wiped the whole map on overflow — fixed to a
-     proper circular buffer.
-  4. Startup noise-parameter sanity check (catches accel_bias_walk ~100x
-     too high, which was the root source of noisy trajectory).
+The image worker owns the filter. IMU callbacks enqueue samples, and each
+frame consumes only the inertial interval ending at its camera timestamp.
 """
 import os
 from collections import deque
@@ -61,6 +34,7 @@ from openvio_slam.frontend.orb_extractor import ORBExtractor
 from openvio_slam.frontend.klt_tracker import KLTTracker
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
+from openvio_slam.imu.timeline import ImuTimeline
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
 from openvio_slam.constraints.planar import PlanarConstraint
@@ -130,7 +104,6 @@ class OpenVIOSLAMNode(Node):
         # Image worker with blocking queue (no busy‑wait)
         self._img_queue = FrameQueue()
         self._img_worker = threading.Thread(target=self._image_worker, daemon=True)
-        self._img_worker.start()
 
         # Timers
         self._stats_timer = self.create_timer(5.0, self._print_stats)
@@ -141,6 +114,7 @@ class OpenVIOSLAMNode(Node):
         self._init_accel_buffer = []  # for gravity alignment during static init
 
         # Real IMU dt tracking (replaces the old fixed dt=0.005 assumption)
+        self._timeline = ImuTimeline()
         self._last_imu_t = None
         self._imu_dt_window = []   # rolling window for rate diagnostics
 
@@ -156,6 +130,7 @@ class OpenVIOSLAMNode(Node):
         # Circular-buffer write pointer for map points (replaces the old
         # "wipe to front" overflow behaviour)
         self._map_write_ptr = 0
+        self._img_worker.start()
 
         self.get_logger().info("Waiting for /camera_info...")
 
@@ -321,75 +296,67 @@ class OpenVIOSLAMNode(Node):
                           msg.linear_acceleration.y,
                           msg.linear_acceleration.z])
 
-        # ── Real dt from message timestamps ─────────────────────────────
-        # The old code assumed a fixed 200 Hz stream (dt=0.005s) regardless
-        # of actual arrival timing. Phone IMU streams over a network are
-        # NOT evenly spaced (browser Sensor API rate varies by device,
-        # DeviceMotion fallback is often ~50-60 Hz, and WiFi jitter adds
-        # more irregularity). Integrating with a wrong/fixed dt directly
-        # injects error into velocity and position — this was a real
-        # contributor to your noisy trajectory.
-        t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-        if self._last_imu_t is None:
-            dt = 1.0 / 100.0  # first sample: no prior delta yet, use a conservative nominal value
-        else:
-            dt = t - self._last_imu_t
-            if dt <= 0.0:
-                # Non-monotonic timestamp (out-of-order delivery, clock jump
-                # on bridge fallback, or duplicate). Don't integrate garbage
-                # dt — just record this sample for ZUPT and bail.
-                self._last_imu_t = t
-                self._zupt.add_measurement(gyro, accel)
-                return
-            # Clamp to guard against reconnect gaps / dropped packets
-            # producing a huge single-step dt that would blow up the filter.
-            dt = float(np.clip(dt, 1e-4, 0.05))
-        self._last_imu_t = t
+        ns = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+        if self._timeline.add(ns, gyro, accel):
+            if self._last_imu_t is not None:
+                self._imu_dt_window.append((ns - self._last_imu_t) * 1e-9)
+                if len(self._imu_dt_window) > 100:
+                    self._imu_dt_window.pop(0)
+            self._last_imu_t = ns
+            self._n_imu += 1
 
-        self._imu_dt_window.append(dt)
-        if len(self._imu_dt_window) > 100:
-            self._imu_dt_window.pop(0)
+    def _restart_after_gap(self):
+        self.get_logger().warn("Sensor gap: resetting VIO origin. Hold the robot still.")
+        self._initialized = False
+        self._frame_id = 0
+        self._prev_img = self._prev_kps = None
+        self._R_vis, self._p_vis = np.eye(3), np.zeros(3)
+        self._initializer = VIOInitializer(self._config['init'])
+        self._init_accel_buffer.clear()
+        self._zupt = ZUPTDetector(self._config['constraints'])
+        self._visual_flow_valid = self._last_zupt_applied = False
+        self._path.poses.clear()
+        self._frame_times.clear()
+        with self._map_lock:
+            self._map_pts_count = self._map_write_ptr = 0
+        self._feature_mgr = FeatureManager(self._config['frontend'], self._camera_model)
+        self._msckf = MSCKF(self._config['estimator'], self._camera_model,
+                            self._load_extrinsic_yaml())
 
-        self._n_imu += 1
-        self._zupt.add_measurement(gyro, accel)
+    def _advance_to(self, stamp, timeout=.05):
+        ns = stamp.sec * 10**9 + stamp.nanosec
+        batch = self._timeline.take(ns, timeout)
+        if batch is None:
+            self.get_logger().warn(f"Image outside IMU timeline: {dict(self._timeline.rejected)}",
+                                   throttle_duration_sec=2.)
+            return False
+        restart, steps = batch
+        if restart:
+            self._restart_after_gap()
+        for step in steps:
+            self._integrate_sample(*step)
+        return True
 
+    def _integrate_sample(self, gyro, accel, dt, physical_dt):
+        if physical_dt:
+            self._zupt.add_measurement(gyro, accel)
         if not self._initialized:
+            if not physical_dt:
+                return
             # store accel for gravity alignment
             self._init_accel_buffer.append(accel.copy())
             if len(self._init_accel_buffer) > 200:
                 self._init_accel_buffer.pop(0)
-            self._initializer.add_imu_measurement(gyro, accel, dt)
+            self._initializer.add_imu_measurement(gyro, accel, physical_dt)
             return
 
         # IMU propagation – short locked section
         with self._lock:
             self._msckf.propagate(gyro, accel, dt)
 
-            # ── Apply ZUPT / planar constraints HERE, at IMU rate ─────────────
-            #
-            # CRITICAL FIX: In the previous version these corrections lived
-            # inside _process_frame(), which only runs when a camera frame
-            # arrives (10-15 fps). That means:
-            #   • If the camera is blocked/dropped/lagging, IMU propagation
-            #     runs completely unconstrained — no ZUPT, no planar — so any
-            #     residual gravity or bias error integrates freely and the
-            #     position explodes in -Z (or whichever gravity-error direction).
-            #   • Even when frames DO arrive, the correction only fires once
-            #     per frame instead of once per IMU sample, so the filter has
-            #     ~10 uncorrected IMU steps between each correction.
-            #
-            # Moving them here means they run every IMU sample, regardless of
-            # whether a camera frame has arrived. This is the standard design
-            # used in production VIO systems (ROVIO, MSCKF-VIO, OpenVINS).
-            #
-            # Visual-flow gate for ZUPT still applies — _last_visual_flow_px
-            # and _visual_flow_valid are updated by _track_features() each
-            # time a camera frame IS processed, so the gate state persists
-            # across IMU callbacks between frames. This is correct: if the
-            # last frame we saw showed 0.1px of flow, we trust that signal
-            # for the next ~10 IMU samples until the next frame updates it.
-            # Only if flow_valid is False (not enough features, no frames yet)
-            # do we conservatively skip the update.
+            # A split integration step supplies no new stationary evidence.
+            if not physical_dt:
+                return
             zupt_imu_says_still = self._zupt.is_stationary()
             zupt_visually_confirmed = (
                 self._visual_flow_valid and
@@ -432,6 +399,8 @@ class OpenVIOSLAMNode(Node):
         while True:
             msg = self._img_queue.get()
             try:
+                if not self._advance_to(msg.header.stamp):
+                    continue
                 h, w = msg.height, msg.width
                 bgr = np.frombuffer(msg.data, dtype=np.uint8).reshape(h, w, 3)
                 gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -889,6 +858,7 @@ class OpenVIOSLAMNode(Node):
             f"  Frames: {self._frame_id} | Avg: {avg_ms:.1f}ms | "
             f"Features: {n_feats} | MapPts: {n_map} | "
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
+            f"Sync lag: {self._timeline.lag_ns / 1e6:.1f}ms | Sync rejects: {dict(self._timeline.rejected)} | "
             f"Drop: {dropped} | Queue P95: {wait_ms:.2f}ms | "
             f"IMU: {self._n_imu} ({imu_hz:.0f}Hz) | "
             f"ZUPT(imu={'Y' if zupt_imu else 'n'},"

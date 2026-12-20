@@ -44,3 +44,41 @@ Captured 410 images and 2,806 IMU observations in a new local recording. The rec
 | Latest IMU header at image receipt minus image header | 1483.785 / 1504.780 | 94.289 / 283.413 |
 
 This comparison spans different networks and different camera stamp definitions. Receipt time includes scheduling, encoding and transport. The remaining delay motivates buffering. Applying a fixed 94 ms correction would still be wrong for many frames.
+
+## 4. Align filter time to camera time
+
+The [IMU timeline](openvio_slam/imu/timeline.py) is a bounded producer/consumer queue. The IMU subscriber enqueues integer timestamps and raw measurements. The image worker is the single owner of the filter. It waits up to 50 ms for a right bracket, integrates all complete intervals, then interpolates the final reading at the camera timestamp. The right sample stays queued for the next frame. Interpolated steps supply no extra stationary observations. The existing propagation rule is unchanged.
+
+An image without a bracket, out of order or over 500 ms behind the latest IMU is skipped. Non-increasing IMU timestamps are discarded. On overflow, an IMU gap above 50 ms or an image gap above 500 ms, the next valid frame restarts initialization and **resets the local origin**. Hold still during initialization. No new odometry is published during camera outages. Applications requiring continuous inertial-only prediction need a separate predictor. The incoming IMU count now measures enqueues. Image service time in sequential replay includes the inertial work. The live Avg field times the subsequent visual stage.
+
+The replay checks the integration cursor against the target stamp. This is a software invariant and says nothing about absolute exposure accuracy. A synthetic 1 rad/s rotation with an IMU stream reaching 300 ms and images at 75 and 160 ms reproduced both analytical poses within 1e-12 radians. Using the latest IMU pose for the second image would have introduced 0.14 rad of angular error. Other tests cover repeated splits, missing brackets, duplicate samples, gaps and counter wrap.
+
+### First live deployment
+
+The initial live node kept the previous two-frame, 25 ms queue policy. A 60-second log interval processed 569 frames and dropped 286, about 33.5%. The battery-powered machine sampled around 800 MHz during part of this test. The timing fix moves propagation into the image worker. Input bursts and the increased per-frame work both matter. Queue drops are distinct from synchronization rejections.
+
+### Replay results
+
+| Bag and method | Images reaching visual stage | Initialized states | Peak displacement | Wall s |
+|---|---:|---:|---:|---:|
+| Original bag, 3d465ca arrival order | 1,006 | 951 | 2.049 mm | 21.90 |
+| Original bag, explicit +1400 ms offline shift, aligned | 1,004 | 950 | 2.285 mm | 22.22 |
+| First hotspot bag, 3d465ca arrival order | 410 | 348 | 2.914 mm | 10.84 |
+| Same hotspot bag, aligned without shift | 398 | 347 | 2.577 mm | 6.77 |
+
+The original bag lacks clock exchange data. Its raw skew exceeds the live freshness bound. The **+1400 ms** shift is an offline sensitivity experiment chosen to leave around 84 ms median transport lag, comparable to the new recording. It is neither a calibration nor a runtime default. Peak stationary displacement was slightly worse in that experiment. Runtime comparisons include changing background load, power conditions and different accepted frame counts.
+
+On the hotspot recording, 398 of 410 frames had brackets, with 11 missing a right sample and one missing a left sample. No resets occurred. Median/P95 lag at accepted frames was 94.20/280.92 ms. The integration cursor reached each of those stamps with zero integer nanosecond difference. The original recording with the explicit shift also had zero cursor difference for all 1,004 accepted frames. Replay uses zero wait because the same thread supplies future IMU events. Neither stationary recording exercised accepted visual corrections. Both used the existing initializer fallback.
+
+Run from the updated checkout with ROS sourced and an unused domain. The reference checkout uses its own replay harness. Keep the bags and traces outside git.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=87
+out=$(mktemp -d)
+git archive 3d465ca openvio_slam config tools/benchmark_vio.py | tar -x -C "$out"
+# Set oldbag and newbag to absolute MCAP directory paths.
+(cd "$out" && python3 tools/benchmark_vio.py "$oldbag" old.npz)
+(cd "$out" && python3 tools/benchmark_vio.py "$newbag" new.npz)
+python3 tools/benchmark_vio.py "$oldbag" "$out/shift.npz" --camera-shift-ms 1400
+python3 tools/benchmark_vio.py "$newbag" "$out/aligned.npz"
+```

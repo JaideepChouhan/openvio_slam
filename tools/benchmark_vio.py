@@ -44,18 +44,23 @@ def load(node, path):
     return events
 
 
-def replay(node, events):
+def replay(node, events, camera_shift_ns=0):
     times = {"/imu": [], "/image": []}
     states, stamps, decisions = [], [], []
-    msckf = node._msckf
-    original = msckf._process_feature
+    def instrument(filter_):
+        original = filter_._process_feature
 
-    def observe(feature, *args):
-        result = original(feature, *args)
-        decisions.append((feature.id, result is not None))
-        return result
+        def observe(feature, *args):
+            result = original(feature, *args)
+            decisions.append((feature.id, result is not None))
+            return result
 
-    msckf._process_feature = observe
+        filter_._process_feature = observe
+        return filter_
+
+    msckf = instrument(node._msckf)
+    timeline = getattr(node, "_timeline", None)
+    advance_ms, lags, residuals = [], [], []
     start = time.perf_counter()
     cpu = time.process_time()
     for t, topic, msg in events:
@@ -64,6 +69,16 @@ def replay(node, events):
             node._imu_callback(msg)
         else:
             stamp, bgr = msg
+            if timeline is not None:
+                ns = stamp.sec * 10**9 + stamp.nanosec + camera_shift_ns
+                stamp.sec, stamp.nanosec = divmod(ns, 10**9)
+                if not node._advance_to(stamp, timeout=0):
+                    continue
+                advance_ms.append(1000 * (time.perf_counter() - tick))
+                lags.append(timeline.lag_ns / 1e6)
+                residuals.append(timeline.cursor - ns)
+                if node._msckf is not msckf:
+                    msckf = instrument(node._msckf)
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             node._process_frame(stamp, node._camera_model.undistort_image(gray))
             if node._initialized:
@@ -73,6 +88,16 @@ def replay(node, events):
         times[topic].append(1000 * (time.perf_counter() - tick))
     seconds = time.process_time() - cpu
     elapsed = time.perf_counter() - start
+    if timeline is not None:
+        print("sync", dict(images=len(lags), rejects=dict(timeline.rejected),
+                           resets=timeline.resets, shift_ns=camera_shift_ns))
+        if lags:
+            print("pre-alignment lag [median,p95] ms", np.percentile(lags, [50, 95]),
+                  "max cursor error ns", np.max(np.abs(residuals)),
+                  "IMU advance per frame [mean,p95] ms", np.mean(advance_ms),
+                  np.percentile(advance_ms, 95))
+        if any(residuals):
+            raise AssertionError("Filter advanced to the wrong frame time")
     if not states or not decisions:
         raise RuntimeError("No initialized trajectory or feature candidates")
     data = dict(stamps=np.array(stamps), states=np.array(states),
@@ -95,13 +120,15 @@ def main():
     parser.add_argument("bag", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--camera-shift-ms", type=float, default=0.,
+                        help="Offline only: add to legacy camera stamps before alignment")
     parser.add_argument("--cv", type=int, default=1)
     args = parser.parse_args()
     cv2.setNumThreads(args.cv)
     rclpy.init(args=["--ros-args", "--log-level", "error"])
     node = OpenVIOSLAMNode()
     try:
-        data = replay(node, load(node, args.bag))
+        data = replay(node, load(node, args.bag), round(args.camera_shift_ms * 1e6))
         np.savez(args.output, **data)
         if args.reference:
             with np.load(args.reference) as ref:
