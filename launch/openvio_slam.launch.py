@@ -38,6 +38,8 @@ def generate_launch_description():
     pkg = FindPackageShare('openvio_slam')
 
     args = [
+        DeclareLaunchArgument('vio_blas_threads', default_value='1'),
+        DeclareLaunchArgument('vio_cv_threads', default_value='1'),
         # ── Hardware ─────────────────────────────────────────────────────
         DeclareLaunchArgument('serial_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('baud_rate',   default_value='115200'),
@@ -184,6 +186,11 @@ def generate_launch_description():
         package='openvio_slam',
         executable='openvio_slam_node',
         name='openvio_slam',
+        # Scope native pools to the estimator before NumPy/OpenCV load.
+        additional_env={
+            'OPENBLAS_NUM_THREADS': LaunchConfiguration('vio_blas_threads'),
+            'OPENVIO_CV_THREADS': LaunchConfiguration('vio_cv_threads'),
+        },
         output='screen',
         emulate_tty=True,
         parameters=[{

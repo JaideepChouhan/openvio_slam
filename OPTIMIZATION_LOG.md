@@ -30,3 +30,18 @@ OPENBLAS_NUM_THREADS=1 python3 "$bench" "$bag" "$out/new.npz" --cv 1 --reference
 The harness loads messages in bag order before starting the clock. It skips events before the first camera calibration. For each image it runs grayscale conversion, rectification, frame processing and publication. IMU samples use the node callback directly. The node runs in isolation without executor scheduling, network, periodic map publishing or live callback contention. A full recording needs enough RAM for decoded images. The /imu and /image triples are count, mean ms and P95 ms. CPU seconds sum work across threads.
 
 The comparison requires matching initialized frame timestamps and per-feature IDs and acceptance decisions. It compares position, velocity, quaternion and both biases at every initialized camera frame plus the final full covariance with absolute and relative tolerances of 1e-9. A mismatch fails the command. These are regression checks against the original algorithm. Absolute accuracy needs independent motion ground truth.
+
+## 01 · Full reference run
+
+The stationary MCAP captured 70 seconds including topic discovery. The usable span after CameraInfo was 67.373 seconds, with 6,712 IMU messages and 1,006 images. The original estimator produced 951 initialized frames. All 6,361 feature candidates were rejected. The initializer logged its existing linear-solve fallback. There is little parallax at rest, so this is a strong test of stationary propagation, zero-velocity correction and rejection cost, and a weak test of visual fusion. Peak displacement from the replay origin was 2.049 mm. Sequential replay uses more IMU samples than the overloaded live node did.
+
+The live stack and browser controller remained active during the trials. CPU saturation and thermal behavior may differ between trials. The table uses seconds for wall and process CPU time, and milliseconds for service times. Each row is one pass unless marked otherwise.
+
+| Change | Wall | CPU | IMU mean / P95 | Image mean / P95 | Comparison |
+|---|---:|---:|---:|---:|---|
+| Original 8 BLAS / 8 CV | 147.60 | 668.23 | 15.41 / 46.53 | 43.89 / 161.07 | Reference |
+| 1 BLAS / 1 CV | 32.55 | 32.53 | 1.58 / 2.81 | 21.79 / 73.05 | Pass, maximum state difference 6.60e-16 |
+
+## 02 · Native worker pools
+
+The launch file now gives only the VIO process one OpenBLAS thread and one OpenCV thread. Set `vio_blas_threads:=8 vio_cv_threads:=8` to restore the old pool sizes for comparison. For direct execution, the node honors `OPENBLAS_NUM_THREADS` and `OPENVIO_CV_THREADS` and defaults both to one. The table's second run used the archived source with explicit thread counts to isolate this effect. No sensor data were downsampled. The remaining IMU and image means exceeded the targets.

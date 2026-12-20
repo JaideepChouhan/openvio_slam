@@ -33,6 +33,11 @@ Revision 2 — fixes from first test run:
   4. Startup noise-parameter sanity check (catches accel_bias_walk ~100x
      too high, which was the root source of noisy trajectory).
 """
+import os
+
+if __name__ == "__main__":
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
@@ -925,8 +930,15 @@ class OpenVIOSLAMNode(Node):
 
 
 def main(args=None):
+    cv_threads = int(os.environ.get("OPENVIO_CV_THREADS", "1"))
+    if cv_threads < 1:
+        raise ValueError("OPENVIO_CV_THREADS must be positive")
+    cv2.setNumThreads(cv_threads)
     rclpy.init(args=args)
     node = OpenVIOSLAMNode()
+    node.get_logger().info(
+        f"OpenBLAS thread setting={os.environ.get('OPENBLAS_NUM_THREADS', 'auto')}, "
+        f"OpenCV threads={cv2.getNumThreads()}")
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

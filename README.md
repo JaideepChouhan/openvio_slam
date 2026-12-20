@@ -119,6 +119,8 @@ Arduino UNO ──── USB serial 115200 baud ──────────�
 
 ## IMU protocol — corrected v2
 
+Use a rigid camera–IMU mount. The publisher exposes the Arduino millisecond counter in a `DiagnosticArray` on `/diagnostics`. Account for 32-bit wrap-around when comparing counter values across long runs. ROS message headers currently use the host clock.
+
 > The original specification (Parts 1–3) described the wrong protocol. The authoritative ground truth is `visualizer.py` — a working Python visualizer tested against the actual Arduino hardware.
 
 | Property | Original spec ❌ | Actual Arduino protocol ✅ |
@@ -274,6 +276,8 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 ---
 
 ## Estimator performance
+
+[Optimization log and replay instructions](OPTIMIZATION_LOG.md) · [Benchmark tool](tools/benchmark_vio.py)
 
 **[Computation report — why a 100 Hz IMU fell behind](COMPUTATION_REPORT.md)**
 On an i7-8650U laptop, limiting OpenBLAS to one thread brought the live estimator back to about 100 IMU callbacks per second. The report walks through the measurements, a controlled replay and the limits of the experiment. The thread limit was temporary. This stationary test was separate from the trajectory benchmarks below.
