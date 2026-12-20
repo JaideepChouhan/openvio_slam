@@ -62,6 +62,7 @@ from sensor_msgs.msg     import Imu, MagneticField
 from std_msgs.msg        import Int16MultiArray, Bool
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 
+from openvio_slam.imu.sample_clock import SampleClock
 import serial
 import struct
 import threading
@@ -155,6 +156,8 @@ class IMUPublisherNode(Node):
         self._pkt_lost   = 0   # header found but couldn't parse
         self._last_recv  = time.time()
         self._last_arduino_ts = 0
+        self._diag_start = time.monotonic()
+        self._diag_count = 0
 
         # ── Timers ────────────────────────────────────────────────────────────
         self._read_timer = self.create_timer(
@@ -179,6 +182,8 @@ class IMUPublisherNode(Node):
             with self._ser_lock:
                 self._ser = serial.Serial(
                     self._port, self._baud, timeout=0.01)
+            self._rx_buf.clear()
+            self._sample_clock = SampleClock(self._baud, PKT_LEN)
             self.get_logger().info(f"✅ Serial opened: {self._port}")
         except serial.SerialException as e:
             self.get_logger().error(
@@ -238,6 +243,8 @@ class IMUPublisherNode(Node):
         This means a single corrupted byte costs one resync step,
         not the loss of a full packet window.
         """
+        received_ns = self.get_clock().now().nanoseconds
+        packets = []
         while len(self._rx_buf) >= PKT_LEN:
 
             # Find header [0xAA, 0x55]
@@ -272,11 +279,17 @@ class IMUPublisherNode(Node):
             # Valid packet — parse
             result = self._parse_packet(pkt)
             if result is not None:
-                self._publish_imu_msg(**result)
+                packets.append((self._last_arduino_ts, result))
                 self._last_recv = time.time()
                 self._pkt_total += 1
 
             del self._rx_buf[:PKT_LEN]
+
+        if packets:
+            stamps = self._sample_clock.map_batch([t for t, _ in packets], received_ns)
+            for (_, result), stamp in zip(packets, stamps):
+                if stamp is not None:
+                    self._publish_imu_msg(stamp, **result)
 
     def _parse_packet(self, data: bytes) -> dict:
         """
@@ -306,9 +319,9 @@ class IMUPublisherNode(Node):
 
     # ── Publish ───────────────────────────────────────────────────────────────
 
-    def _publish_imu_msg(self, gx, gy, gz, ax, ay, az, mx, my, mz):
-        """Publish Imu and MagneticField messages with ROS system time."""
-        now = self.get_clock().now().to_msg()
+    def _publish_imu_msg(self, stamp_ns, gx, gy, gz, ax, ay, az, mx, my, mz):
+        """Use the same reconstructed sample time for both sensor messages."""
+        now = rclpy.time.Time(nanoseconds=stamp_ns).to_msg()
 
         # ── sensor_msgs/Imu ──────────────────────────────────────────────────
         imu = Imu()
@@ -390,8 +403,9 @@ class IMUPublisherNode(Node):
     # ── Diagnostics ───────────────────────────────────────────────────────────
 
     def _publish_diag(self):
-        dt = max(1e-3, time.time() - self._last_recv + 2.0)
-        rate = self._pkt_total / dt if dt > 0 else 0.0
+        now = time.monotonic()
+        rate = (self._pkt_total - self._diag_count) / max(1e-3, now - self._diag_start)
+        self._diag_start, self._diag_count = now, self._pkt_total
         total_seen = self._pkt_total + self._pkt_bad
         loss_pct   = (self._pkt_bad / max(1, total_seen)) * 100.0
 

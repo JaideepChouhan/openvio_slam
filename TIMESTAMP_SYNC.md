@@ -23,3 +23,24 @@ On a trusted network with the existing ROS bridge on loopback port 9090, run `py
 Each probe records browser monotonic send and receive times and a server wall timestamp. Estimate the host epoch at browser time zero as server time minus the browser midpoint. Prefer the minimum round-trip sample from the past 15 seconds, reject probes above 150 ms and pause publishing when no usable sample has arrived for 10 seconds. The first six probes run in quick succession, then about once per second. Path asymmetry can bias this estimate. The method assumes the ROS host uses system time.
 
 Use browser frame capture metadata when provided, then presentation time, then the pre-encoding browser tick. Presentation and sampling are proxies for exposure. The page suppresses repeated timestamps and frames older than 500 ms. Check the data stream after switching networks. An ONLINE socket alone does not prove that frames are arriving.
+
+## 3. Timestamp serial data at sample cadence
+
+The firmware already includes the uint32 millisecond sample counter. The new publisher unwraps it, gives packets from a single USB read distinct timestamps, and fits host time from the most recent packet in each read. For 43 bytes at 115200 baud with 8N1 framing, subtract about 3.73 ms of wire time. Use the lowest observed offset over 100 reads and slew by at most 0.1 ms per read to follow oscillator drift without large jumps. The magnetometer shares the packet timestamp. Duplicate and backward samples are rejected. Wrap and reboot handling have separate tests. Diagnostics now report packets in the latest interval instead of dividing a lifetime count by two seconds.
+
+The wire estimate omits the sensor read, filtering, internal sample phase, USB buffering and residual clock error. Arrival minus stamp includes those delays. This clock model requires a host using real time.
+
+### First hotspot experiment
+
+After switching networks, the old relay was bound to the retired address and UFW blocked the new connection. Restarting the relay on the current Wi-Fi address and using a source-restricted firewall rule restored camera delivery. The old estimator logged over 200 m of displacement during the outage. A disconnected camera cannot supply new visual constraints.
+
+Captured 410 images and 2,806 IMU observations in a new local recording. The recorder reported six transport losses across the subscribed topics. Both recorded timestamp streams were strictly increasing.
+
+| Timing proxy | Original median / P95 ms | New median / P95 ms |
+|---|---:|---:|
+| IMU interval | 9.999 / 13.235 | 10.000 / 10.100 |
+| Absolute IMU interval error | 0.134 / 7.770 | 0.000 / 0.100 |
+| Image receipt minus header | 1490.646 / 1511.120 | 107.632 / 294.361 |
+| Latest IMU header at image receipt minus image header | 1483.785 / 1504.780 | 94.289 / 283.413 |
+
+This comparison spans different networks and different camera stamp definitions. Receipt time includes scheduling, encoding and transport. The remaining delay motivates buffering. Applying a fixed 94 ms correction would still be wrong for many frames.

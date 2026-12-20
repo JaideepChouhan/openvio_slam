@@ -119,7 +119,7 @@ Arduino UNO ──── USB serial 115200 baud ──────────�
 
 ## IMU protocol — corrected v2
 
-Use a rigid camera–IMU mount. The publisher exposes the Arduino millisecond counter in a `DiagnosticArray` on `/diagnostics`. Account for 32-bit wrap-around when comparing counter values across long runs. ROS message headers currently use the host clock.
+Use a rigid camera–IMU mount. The publisher exposes the Arduino millisecond counter in a `DiagnosticArray` on `/diagnostics`. Account for 32-bit wrap-around when comparing counter values across long runs. The publisher maps Arduino sample ticks to host time as described in the [timing report](TIMESTAMP_SYNC.md).
 
 > The original specification (Parts 1–3) described the wrong protocol. The authoritative ground truth is `visualizer.py` — a working Python visualizer tested against the actual Arduino hardware.
 
