@@ -3,6 +3,14 @@ from collections import Counter, deque
 from threading import Condition
 
 
+def camera_stamp(stamp, offset_ns):
+    """Convert a camera header to IMU time without modifying the input message."""
+    if not offset_ns:
+        return stamp
+    seconds, nanos = divmod(stamp.nanosec + offset_ns, 10**9)
+    return type(stamp)(sec=stamp.sec + seconds, nanosec=nanos)
+
+
 class ImuTimeline:
     def __init__(self, capacity=300, max_lag_ns=500_000_000):
         self.queue = deque(maxlen=capacity)

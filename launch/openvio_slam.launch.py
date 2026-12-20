@@ -40,6 +40,8 @@ def generate_launch_description():
     args = [
         DeclareLaunchArgument('vio_blas_threads', default_value='1'),
         DeclareLaunchArgument('vio_cv_threads', default_value='1'),
+        DeclareLaunchArgument('camera_time_offset_ms', default_value='0.0',
+                              description='Add this calibrated offset to image time for VIO'),
         # ── Hardware ─────────────────────────────────────────────────────
         DeclareLaunchArgument('serial_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('baud_rate',   default_value='115200'),
@@ -143,6 +145,8 @@ def generate_launch_description():
             'frame_id':       LaunchConfiguration('imu_frame'),
             'gyro_noise':     0.005,
             'accel_noise':    0.085,
+            'camera_time_offset_ms': ParameterValue(
+                LaunchConfiguration('camera_time_offset_ms'), value_type=float),
             'port_retry_sec': 3.0,
             'accel_scale':    0.9405,
         }],

@@ -80,3 +80,21 @@ def test_multiaxis_fit_and_independent_scoring():
     result["offset_ms"] = 12
     check = estimate(t, gyro, pairs, reference=result)["independent"]
     assert check["fitted"]["rmse_rad_s"] > check["zero"]["rmse_rad_s"]
+
+
+def test_replay_scores_use_the_same_camera_intervals(tmp_path):
+    from tools.rotation_report import compare
+
+    epoch = 1797772900 * 10**9
+    t = np.arange(5) * .07
+    pairs = np.column_stack((t[:-1], t[1:], np.tile([1., 0., 0.], (4, 1))))
+    r = cv2.Rodrigues(np.array([0., 0., np.pi/2]))[0]
+    paths = [tmp_path / "all.npz", tmp_path / "missing.npz"]
+    for path, kept in zip(paths, [np.arange(5), [0, 1, 3, 4]]):
+        states = np.zeros((5, 16))
+        states[:, 6] = np.cos(t/2)
+        states[:, 8] = np.sin(t/2)
+        np.savez(path, image_ns=epoch+np.rint(t[kept]*1e9).astype(np.int64), states=states[kept])
+    for score in compare(pairs, epoch, r, paths).values():
+        assert score["pairs"] == 2
+        assert score["rms_deg"] < 1e-10

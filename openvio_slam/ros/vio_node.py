@@ -14,6 +14,7 @@ if __name__ == "__main__":
 
 import rclpy
 from rclpy.node import Node
+from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
 from sensor_msgs.msg import Image, Imu, CameraInfo, PointCloud2, PointField
@@ -34,7 +35,7 @@ from openvio_slam.frontend.orb_extractor import ORBExtractor
 from openvio_slam.frontend.klt_tracker import KLTTracker
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
-from openvio_slam.imu.timeline import ImuTimeline
+from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
 from openvio_slam.constraints.planar import PlanarConstraint
@@ -142,6 +143,12 @@ class OpenVIOSLAMNode(Node):
         self.declare_parameter('accel_noise', 0.085)
         self.declare_parameter('extrinsic_yaml', 'config/extrinsic.yaml')
         self.declare_parameter('slam_yaml', 'config/slam.yaml')
+        offset_ms = self.declare_parameter(
+            'camera_time_offset_ms', 0.0,
+            ParameterDescriptor(read_only=True, description='Add to image time to obtain IMU time')
+        ).value
+        self._camera_offset_ns = round(offset_ms * 1e6)
+        self.get_logger().info(f'Camera time correction {offset_ms:+.3f} ms')
 
     def _load_config(self) -> dict:
         """Load slam.yaml, fall back to ROS parameters if file missing."""
@@ -401,13 +408,14 @@ class OpenVIOSLAMNode(Node):
         while True:
             msg = self._img_queue.get()
             try:
-                if not self._advance_to(msg.header.stamp):
+                stamp = camera_stamp(msg.header.stamp, self._camera_offset_ns)
+                if not self._advance_to(stamp):
                     continue
                 h, w = msg.height, msg.width
                 bgr = np.frombuffer(msg.data, dtype=np.uint8).reshape(h, w, 3)
                 gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
                 gray_undist = self._camera_model.undistort_image(gray)
-                self._process_frame(msg.header.stamp, gray_undist)
+                self._process_frame(stamp, gray_undist)
             except Exception as e:
                 import traceback
                 self.get_logger().error(

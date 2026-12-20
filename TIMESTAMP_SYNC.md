@@ -143,3 +143,56 @@ The first fit selected **−47 ms** using 365 pairs. The later turns favored −
 The independent median fell by 54.2%. The negative sign means that the image corresponds to earlier IMU data. This is an effective difference between the two sensor pipelines, including their time references and filtering. The approximately 83 ms arrival delay measures something different. A new phone, browser, mounting or capture timing mode warrants a fresh test.
 
 The independent zero-shift RMS rose to 0.5383 rad/s when the identity matrix from the uncalibrated configuration replaced the first rotation fit. The estimated orientation is about 177° from identity. This is strong evidence of a mounting convention problem. The estimate does not recover the camera translation, and these tests have no external position or attitude ground truth. Keep the mounting result experimental until the estimator and TF conventions agree.
+
+## 7. Apply the correction once and replay the filter
+
+The startup-only ROS parameter `camera_time_offset_ms` defaults to **0.0**. For this particular mounting and capture path, the experimental launch argument is `camera_time_offset_ms:=-47.0`. The image worker adds the signed offset in integer nanoseconds before integration. The same corrected stamp goes to initialization, frame processing, odometry, TF and the path. Raw image headers are preserved. A negative offset consumes more of the 500 ms freshness budget. Positive offsets may require waiting for future samples.
+
+With the installed estimator on a separate ROS domain, a 16 s playback of the repeat supplied only the image, calibration and IMU topics. The observer saw 228 images, 161 odometry messages and 161 transforms. All 161 odometry and TF stamps equaled a recorded image stamp minus exactly 47,000,000 ns. Use `tools/timing_report.py BAG --camera-shift-ms -47` to check a bag recorded with that correction enabled.
+
+The original stationary replay with the same +1400 ms offline workaround as section 4 reproduced 1,004 processed images, 950 initialized states and 2.285 mm peak position magnitude. In the router stationary control, zero and −47 ms produced 12.08 and 6.26 mm respectively. These runs accepted no visual corrections and differed by one startup image. They provide regression checks only.
+
+### Rotational replay before correcting clone covariance
+
+Use the first rotation fit as a common reference for converting tracked camera rotations to IMU axes. For two consecutive images, compare that rotation with the relative attitude from the two VIO states, using the rotation angle of the difference. Match original image nanoseconds across all traces and intersect valid pairs. This is an internal consistency check because both methods see the same images. It cannot establish absolute orientation, metric scale or position error.
+
+| Recording | R_IC in filter | Shift ms | RMS ° per pair | Median ° per pair | Accepted features | Peak position magnitude m |
+|---|---|---:|---:|---:|---:|---:|
+| First | Identity | 0 | 1.096 | 0.558 | 53 | 3.233 |
+| First | Identity | −47 | 0.938 | 0.292 | 48 | 4.212 |
+| First | Fitted | 0 | 1.129 | 0.557 | 43 | 3.442 |
+| First | Fitted | −47 | 0.925 | 0.292 | 50 | 2.612 |
+| Repeat | Identity | 0 | 0.653 | 0.286 | 58 | 1.145 |
+| Repeat | Identity | −47 | 0.643 | 0.144 | 63 | 1.359 |
+| Repeat | Fitted | 0 | 0.554 | 0.289 | 133 | 1.290 |
+| Repeat | Fitted | −47 | 0.543 | 0.154 | 129 | 0.957 |
+
+The first replay had 827 common tracked intervals and the repeat had 832. The warm-up gives the shifted and unshifted runs IMU history at the first image. Different initialization times and one missing right bracket in the zero-shift repeat still changed frame counts. Each run reached its accepted target stamps with zero cursor error. The first recording also contributed to the reference fit, so give the repeat more weight.
+
+Timing alone improved median angular agreement and increased peak estimated position on both runs with identity mounting. The system reported a scale fallback on all motion replays. The [initializer](openvio_slam/imu/initializer.py) calls least squares without constructing the design matrix or right-hand side, then catches the exception and assumes scale 1.0. The peak values describe estimator behavior. Treating them as position errors would require ground truth.
+
+### Reproduce the comparison
+
+Use the first fit from section 6 and run the commands for each recording. The temporary YAML changes only the rotation and leaves the assumed translation untouched. The source checkout and the package configuration remain unchanged.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=87
+python3 - <<'PY'
+import json
+from pathlib import Path
+import yaml
+cfg = yaml.safe_load(Path("config/extrinsic.yaml").read_text())
+cfg["extrinsic"]["R_IC"] = json.loads(Path("/tmp/turn_fit.json").read_text())["R_IC"]
+Path("/tmp/turn_mount.yaml").write_text(yaml.safe_dump(cfg))
+PY
+for bag in "$FIRST" "$REPEAT"; do
+  out=$(mktemp -d)
+  for shift in 0 -47; do
+    python3 tools/benchmark_vio.py "$bag" "$out/identity_$shift.npz" \
+      --camera-shift-ms "$shift" --warmup-ms 250
+    python3 tools/benchmark_vio.py "$bag" "$out/fitted_$shift.npz" \
+      --camera-shift-ms "$shift" --warmup-ms 250 --extrinsic-yaml /tmp/turn_mount.yaml
+  done
+  python3 tools/rotation_report.py "$bag" /tmp/turn_fit.json "$out"/*.npz
+done
+```

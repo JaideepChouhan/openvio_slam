@@ -277,7 +277,9 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 
 ## Estimator performance
 
-[Camera and IMU timestamp experiments](TIMESTAMP_SYNC.md)
+[Camera and IMU timestamp experiments](TIMESTAMP_SYNC.md) · [Rotation calibration tool](tools/estimate_time_offset.py)
+
+The optional `camera_time_offset_ms` launch argument adds a measured correction to the image timestamp inside VIO. It defaults to zero. Our two hand-rotation recordings supported roughly −50 ms for this phone and capture path. Repeat the [calibration and independent replay](TIMESTAMP_SYNC.md#6-measure-residual-delay-from-hand-rotations) after changing hardware or browser timing. Metric trajectory accuracy remains unverified.
 
 [Optimization log and replay instructions](OPTIMIZATION_LOG.md) · [Benchmark tool](tools/benchmark_vio.py)
 

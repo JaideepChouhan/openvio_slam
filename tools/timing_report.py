@@ -28,7 +28,7 @@ def stats(label, values):
               np.round(np.percentile(values * 1e-6, [0, 50, 95, 100]), 3))
 
 
-def report(streams):
+def report(streams, camera_shift_ns=0):
     for topic, rows in streams.items():
         receive, stamp = np.asarray(rows).T
         dt = np.diff(stamp)
@@ -48,9 +48,10 @@ def report(streams):
 
     if streams.get("/odom"):
         odom = np.asarray(streams["/odom"])[:, 1]
-        matched = np.isin(odom, ct)
-        in_span = (odom >= ct.min()) & (odom <= ct.max())
-        print("odom matching an image stamp", matched.sum(), "/", len(odom))
+        targets = ct + camera_shift_ns
+        matched = np.isin(odom, targets)
+        in_span = (odom >= targets.min()) & (odom <= targets.max())
+        print("odom matching corrected image time", matched.sum(), "/", len(odom))
         print("outside image span", (~in_span).sum(),
               "unmatched inside span", (in_span & ~matched).sum())
         if np.all(np.diff(it) > 0):
@@ -63,4 +64,7 @@ def report(streams):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bag")
-    report(read_times(parser.parse_args().bag))
+    parser.add_argument("--camera-shift-ms", type=float, default=0.,
+                        help="Correction used to publish odometry. Raw input stats stay unchanged.")
+    args = parser.parse_args()
+    report(read_times(args.bag), round(args.camera_shift_ms * 1e6))

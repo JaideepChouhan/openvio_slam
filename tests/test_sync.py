@@ -80,3 +80,15 @@ def test_delayed_rotation_integrates_only_to_image():
         np.testing.assert_allclose(log_map(f.state.camera_window[-1].R_GC),
                                    [0., 0., offset * 1e-9], atol=1e-12)
     assert t.lag_ns == 140_000_000
+
+
+def test_camera_time_correction_preserves_source_and_crosses_seconds():
+    from types import SimpleNamespace
+    from openvio_slam.imu.timeline import camera_stamp
+
+    raw = SimpleNamespace(sec=1797772900, nanosec=12_345_678)
+    shifted = camera_stamp(raw, -47_000_000)
+    assert (shifted.sec, shifted.nanosec) == (1797772899, 965_345_678)
+    assert (raw.sec, raw.nanosec) == (1797772900, 12_345_678)
+    assert camera_stamp(shifted, 47_000_000) == raw
+    assert camera_stamp(raw, 0) == raw

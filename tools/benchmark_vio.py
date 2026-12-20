@@ -22,20 +22,27 @@ from sensor_msgs.msg import Image, Imu, CameraInfo
 from vio_node import OpenVIOSLAMNode
 
 
-def load(node, path):
+def load(node, path, warmup_ms=0):
     reader = bag.SequentialReader()
     reader.open(bag.StorageOptions(uri=str(path), storage_id="mcap"),
                 bag.ConverterOptions("", ""))
     types = {"/image": Image, "/imu": Imu, "/camera_info": CameraInfo}
     reader.set_filter(bag.StorageFilter(topics=list(types)))
     events = []
+    first_imu = None
     while reader.has_next():
         topic, data, t = reader.read_next()
         msg = deserialize_message(data, types[topic])
         if topic == "/camera_info":
             node._camera_info_callback(msg)
         elif node._camera_ready:
+            stamp = msg.header.stamp
+            ns = stamp.sec * 10**9 + stamp.nanosec
+            if topic == "/imu" and first_imu is None:
+                first_imu = ns
             if topic == "/image":
+                if warmup_ms and (first_imu is None or ns < first_imu + warmup_ms * 10**6):
+                    continue
                 if msg.encoding != "bgr8" or msg.step != 3 * msg.width:
                     raise ValueError("Expected packed BGR8")
                 pixels = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width, 3)
@@ -46,7 +53,7 @@ def load(node, path):
 
 def replay(node, events, camera_shift_ns=0):
     times = {"/imu": [], "/image": []}
-    states, stamps, decisions = [], [], []
+    states, stamps, image_ns, decisions = [], [], [], []
     def instrument(filter_):
         original = filter_._process_feature
 
@@ -60,6 +67,10 @@ def replay(node, events, camera_shift_ns=0):
 
     msckf = instrument(node._msckf)
     timeline = getattr(node, "_timeline", None)
+    if hasattr(node, "_camera_offset_ns"):
+        from openvio_slam.imu.timeline import camera_stamp
+        if node._camera_offset_ns != camera_shift_ns:
+            raise ValueError("Replay and ROS time corrections disagree")
     advance_ms, lags, residuals = [], [], []
     start = time.perf_counter()
     cpu = time.process_time()
@@ -69,9 +80,14 @@ def replay(node, events, camera_shift_ns=0):
             node._imu_callback(msg)
         else:
             stamp, bgr = msg
+            original_ns = stamp.sec * 10**9 + stamp.nanosec
             if timeline is not None:
-                ns = stamp.sec * 10**9 + stamp.nanosec + camera_shift_ns
-                stamp.sec, stamp.nanosec = divmod(ns, 10**9)
+                ns = original_ns + camera_shift_ns
+                if hasattr(node, "_camera_offset_ns"):
+                    stamp = camera_stamp(stamp, node._camera_offset_ns)
+                else:
+                    sec, nanosec = divmod(ns, 10**9)
+                    stamp = type(stamp)(sec=sec, nanosec=nanosec)
                 if not node._advance_to(stamp, timeout=0):
                     continue
                 advance_ms.append(1000 * (time.perf_counter() - tick))
@@ -84,6 +100,7 @@ def replay(node, events, camera_shift_ns=0):
             if node._initialized:
                 s = msckf.state
                 stamps.append(t)
+                image_ns.append(original_ns)
                 states.append(np.concatenate((s.p_GI, s.v_GI, s.q_GI, s.b_g, s.b_a)))
         times[topic].append(1000 * (time.perf_counter() - tick))
     seconds = time.process_time() - cpu
@@ -100,7 +117,7 @@ def replay(node, events, camera_shift_ns=0):
             raise AssertionError("Filter advanced to the wrong frame time")
     if not states or not decisions:
         raise RuntimeError("No initialized trajectory or feature candidates")
-    data = dict(stamps=np.array(stamps), states=np.array(states),
+    data = dict(stamps=np.array(stamps), image_ns=np.array(image_ns), states=np.array(states),
                 decisions=np.array(decisions), covariance=msckf.state.P)
     for key in ("states", "covariance"):
         if not np.isfinite(data[key]).all():
@@ -121,14 +138,21 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--camera-shift-ms", type=float, default=0.,
-                        help="Offline only: add to legacy camera stamps before alignment")
+                        help="Add to image time once before alignment")
+    parser.add_argument("--warmup-ms", type=int, default=0,
+                        help="Skip early images for identical IMU coverage across offset trials")
+    parser.add_argument("--extrinsic-yaml", type=Path, help="Use a different camera mount in replay")
     parser.add_argument("--cv", type=int, default=1)
     args = parser.parse_args()
     cv2.setNumThreads(args.cv)
-    rclpy.init(args=["--ros-args", "--log-level", "error"])
+    ros_args = ["--ros-args", "--log-level", "error",
+                "-p", f"camera_time_offset_ms:={args.camera_shift_ms}"]
+    if args.extrinsic_yaml:
+        ros_args += ["-p", f"extrinsic_yaml:={args.extrinsic_yaml.resolve(strict=True)}"]
+    rclpy.init(args=ros_args)
     node = OpenVIOSLAMNode()
     try:
-        data = replay(node, load(node, args.bag), round(args.camera_shift_ms * 1e6))
+        data = replay(node, load(node, args.bag, args.warmup_ms), round(args.camera_shift_ms * 1e6))
         np.savez(args.output, **data)
         if args.reference:
             with np.load(args.reference) as ref:
