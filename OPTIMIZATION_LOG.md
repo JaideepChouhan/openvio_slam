@@ -139,3 +139,34 @@ After another rebuild and estimator-only restart, the startup log confirmed one 
 The new 72-second pidstat sample covered normal streaming. The six monitored stack processes totaled 121.37% CPU, excluding the browser and other desktop processes. The monitored core's thermal throttle counter stayed at 8,574. The source camera ran near 15 FPS. From the first initialized counter line to the one 60 seconds later, frame count rose from 68 to 960, drops from 0 to 3 and IMU count from 812 to 6,788. Thus 3 of 895 queued frames were dropped. The sampled rolling queue P95 ranged from 1.91 to 4.87 ms. Some rolling 50-frame processing means still exceeded 20 ms. The replay mean met the goal.
 
 Different sampling lengths, host temperature, browser load and scene content make live comparisons approximate. The queue target was met during this interval. Longer runs and different scenes may give different results. Image timestamps and IMU synchronization still need separate validation during motion.
+
+## Commit trail
+
+- [2eb5100](https://github.com/JaideepChouhan/openvio_slam/commit/2eb510090bf45fb7370d758412d00ced1fad2f30) · Add full-bag VIO replay and numerical regression gates
+- [8054d41](https://github.com/JaideepChouhan/openvio_slam/commit/8054d412d40b4f93d9709a47f850a87128fa4e54) · Limit VIO native thread pools and document full replay comparison
+- [614e33a](https://github.com/JaideepChouhan/openvio_slam/commit/614e33a1ae3b0118f19333e713e7554a7d1ba13f) · Propagate only changing covariance blocks and specialize velocity corrections
+- [c9818f0](https://github.com/JaideepChouhan/openvio_slam/commit/c9818f0e5f2276619954f901614fdbcb077dd15a) · Gate triangulation early, reuse camera geometry and retire completed tracks
+- [11cc310](https://github.com/JaideepChouhan/openvio_slam/commit/11cc310a658c9430b0440f38452b99e64975d725) · Batch camera error injection and reuse isotropic IMU noise matrices
+- [ff5034b](https://github.com/JaideepChouhan/openvio_slam/commit/ff5034bc593a5e391d7c5bb60311f336d4e9c353) · Verify accepted visual updates under simulated motion and record live CPU measurements
+- [8bfd5c7](https://github.com/JaideepChouhan/openvio_slam/commit/8bfd5c702992125ccc4d8a87cd9e90d44b7d6f92) · Preserve short camera bursts and measure bounded queue wait under live load
+
+## 08 · Repeat with identical worker settings
+
+After the queue deployment, repeat the final code, the reference code and the final code again, all with one worker per pool. Keep the same optimized live estimator and browser running throughout. Use the same archived reference directory from the reproduction instructions.
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+python3 "$bench" "$bag" "$out/first.npz" --reference "$out/ref.npz"
+(cd "$out/base" && python3 "$bench" "$bag" "$out/old.npz" --reference "$out/ref.npz")
+python3 "$bench" "$bag" "$out/second.npz" --reference "$out/ref.npz"
+```
+
+| In execution order | Wall s | CPU-s | IMU mean / P95 ms | Image mean / P95 ms |
+|---|---:|---:|---:|---:|
+| Optimized | 16.27 | 16.27 | 0.62 / 1.07 | 12.06 / 19.48 |
+| Original code with one worker per pool | 26.94 | 26.90 | 1.33 / 2.35 | 17.93 / 59.06 |
+| Optimized | 15.58 | 15.55 | 0.59 / 0.98 | 11.56 / 18.23 |
+
+The two optimized passes averaged 15.91 CPU-seconds, **40.8% less CPU work** than the intervening one-worker reference. This is the more useful comparison for estimating the savings from the code changes alone. All three comparisons passed against the eight-thread reference. The small sample does not quantify variance across routes or hardware. Concurrent replay put extra load on the laptop, so live deployment figures above exclude these trials.
+
+For a moving hardware trial, record a measured trajectory with independent reference poses and synchronized sensor timestamps. Compare the same frames, accepted constraints, pose error and CPU time on each revision. The original initialization fallback, calibration, image normalization and measurement-time alignment warrant separate correctness work before interpreting absolute accuracy.
