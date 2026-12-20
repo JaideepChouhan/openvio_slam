@@ -93,14 +93,27 @@ class MSCKF:
                        [self.sigma_bg**2]*3 + [self.sigma_ba**2]*3)
         Q_d = G_c @ Q_c @ G_c.T * dt
 
-        n = self.state.state_dim
-        Phi_full = np.eye(n)
-        Phi_full[:15, :15] = Phi_IMU
+        self._propagate_covariance(Phi_IMU, Q_d)
 
-        Q_full = np.zeros((n, n))
-        Q_full[:15, :15] = Q_d
+    def _propagate_covariance(self, transition, noise):
+        """The camera clones have identity dynamics and no process noise."""
+        P = self.state.P
+        d = self.state.IMU_DIM
+        P[:d, :d] = transition @ P[:d, :d] @ transition.T + noise
+        # Propagate both cross blocks, retaining even roundoff asymmetry.
+        P[:d, d:] = transition @ P[:d, d:]
+        P[d:, :d] = P[d:, :d] @ transition.T
 
-        self.state.P = Phi_full @ self.state.P @ Phi_full.T + Q_full
+    def update_zero_velocity(self, sigma):
+        """Joseph correction with H selecting only velocity columns 6:9."""
+        P = self.state.P
+        variance = sigma ** 2
+        S = P[6:9, 6:9] + variance * np.eye(3)
+        K = np.linalg.solve(S.T, P[:, 6:9].T).T
+        self.state.apply_error_state(K @ (-self.state.v_GI))
+        # B = (I - KH) P. Keep both Joseph factors and the noise term.
+        B = P - K @ P[6:9, :]
+        self.state.P = B - B[:, 6:9] @ K.T + (variance * K) @ K.T
 
     def augment_state(self, frame_id: int):
         """Add current IMU state as a new camera state. Called at camera rate."""

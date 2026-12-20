@@ -60,7 +60,6 @@ from openvio_slam.frontend.orb_extractor import ORBExtractor
 from openvio_slam.frontend.klt_tracker import KLTTracker
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
-from openvio_slam.imu.preintegrator import IMUPreintegrator
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
 from openvio_slam.constraints.planar import PlanarConstraint
@@ -102,7 +101,6 @@ class OpenVIOSLAMNode(Node):
         self._orb = ORBExtractor(config['frontend'])
         self._klt = KLTTracker()
         self._feature_mgr = None
-        self._preintegrator = None
         self._msckf = None
         self._initializer = VIOInitializer(config['init'])
         self._zupt = ZUPTDetector(config['constraints'])
@@ -305,7 +303,6 @@ class OpenVIOSLAMNode(Node):
 
         self._camera_model = PinholeCameraModel(cam_config)
         self._feature_mgr = FeatureManager(self._config['frontend'], self._camera_model)
-        self._preintegrator = IMUPreintegrator(self._config['estimator'])
         self._msckf = MSCKF(self._config['estimator'], self._camera_model, extrinsic)
 
         self._camera_ready = True
@@ -366,7 +363,6 @@ class OpenVIOSLAMNode(Node):
 
         # IMU propagation – short locked section
         with self._lock:
-            self._preintegrator.integrate(gyro, accel, dt)
             self._msckf.propagate(gyro, accel, dt)
 
             # ── Apply ZUPT / planar constraints HERE, at IMU rate ─────────────
@@ -400,9 +396,7 @@ class OpenVIOSLAMNode(Node):
                 self._last_visual_flow_px < self._zupt_visual_flow_thresh
             )
             if zupt_imu_says_still and zupt_visually_confirmed:
-                H_z, _, R_z = self._zupt.get_pseudo_measurement(
-                    self._msckf.state.state_dim)
-                self._msckf._kalman_update(H_z, -self._msckf.state.v_GI, R_z)
+                self._msckf.update_zero_velocity(self._zupt.zupt_noise)
                 self._last_zupt_applied = True
             else:
                 self._last_zupt_applied = False
@@ -499,7 +493,6 @@ class OpenVIOSLAMNode(Node):
                 self._msckf.update_with_features(marginalized)
 
             self._msckf.augment_state(self._frame_id)
-            self._preintegrator.reset(self._msckf.state.b_g, self._msckf.state.b_a)
 
             # Copy camera window for thread‑safe triangulation
             cam_window = list(self._msckf.state.camera_window)
@@ -606,7 +599,6 @@ class OpenVIOSLAMNode(Node):
         init_state = self._initializer.get_initial_state()
         with self._lock:
             self._msckf.state.initialize_from(init_state)
-            self._preintegrator.reset(init_state['b_g'], init_state['b_a'])
 
         # Align gravity before setting origin (ensures correct orientation)
         self._align_gravity_with_buffer()

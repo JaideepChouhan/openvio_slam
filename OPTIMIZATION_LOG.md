@@ -45,3 +45,11 @@ The live stack and browser controller remained active during the trials. CPU sat
 ## 02 · Native worker pools
 
 The launch file now gives only the VIO process one OpenBLAS thread and one OpenCV thread. Set `vio_blas_threads:=8 vio_cv_threads:=8` to restore the old pool sizes for comparison. For direct execution, the node honors `OPENBLAS_NUM_THREADS` and `OPENVIO_CV_THREADS` and defaults both to one. The table's second run used the archived source with explicit thread counts to isolate this effect. No sensor data were downsampled. The remaining IMU and image means exceeded the targets.
+
+## 03 · Reduce work per inertial measurement
+
+For a 15-state inertial block and 12 fixed camera poses, the camera-camera block remains unchanged in propagation. Multiply the two cross blocks independently to retain any pre-existing roundoff asymmetry. For zero velocity, H selects columns 6–8. Compute the Joseph factors as `B = P - K P[6:9, :]`, then `B - B[:, 6:9] Kᵀ + σ² K Kᵀ`. The generic Joseph path remains for other measurements. Removed the node's preintegration calls because nothing read the deltas. The standalone preintegrator remains available.
+
+The full pass took **29.55 s wall, 29.54 CPU-s**. IMU mean/P95 fell to **1.010/1.84 ms**. Image mean/P95 was 22.63/77.73 ms, slightly worse in this pass. Maximum differences were 9.58e-16 across frame states and 1.78e-15 in final covariance. All decisions matched. The mean IMU cost narrowly missed the target.
+
+The tests compare the block method with dense propagation at three window sizes and repeatedly compare the velocity correction with dense Joseph under rotation and acceleration. A separate translating-camera test verifies that a feature with sufficient parallax is accepted and reduces an injected velocity error. All 41 software tests passed. The serial hardware script was excluded.

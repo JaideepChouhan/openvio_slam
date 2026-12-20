@@ -63,3 +63,63 @@ class TestMSCKFPropagation:
         for i in range(10):
             msckf.augment_state(frame_id=i)
         assert msckf.state.n_cameras <= msckf.state.max_window
+
+
+@pytest.mark.parametrize("clones", [0, 1, 5])
+def test_block_covariance_matches_dense(clones):
+    rng = np.random.default_rng(481)
+    f = make_msckf()
+    for i in range(clones):
+        f.augment_state(i)
+    n = f.state.state_dim
+    A = rng.normal(size=(n, n))
+    f.state.P = A @ A.T
+    F = np.eye(15) + rng.normal(scale=.01, size=(15, 15))
+    Q = np.eye(15) * 1e-6
+    Phi = np.eye(n)
+    Phi[:15, :15] = F
+    expected = Phi @ f.state.P @ Phi.T
+    expected[:15, :15] += Q
+    f._propagate_covariance(F, Q)
+    np.testing.assert_allclose(f.state.P, expected, atol=1e-12, rtol=1e-12)
+
+
+def test_velocity_correction_matches_dense_joseph():
+    rng = np.random.default_rng(211)
+    fast, dense = make_msckf(), make_msckf()
+    for i in range(45):
+        gyro = rng.normal(scale=.3, size=3)
+        accel = rng.normal(scale=.4, size=3) + [0., 0., 9.81]
+        for f in (fast, dense):
+            f.propagate(gyro, accel, .01)
+            if i % 4 == 0:
+                f.augment_state(i)
+        H = np.eye(3, dense.state.state_dim, k=6)
+        R = np.eye(3) * .05**2
+        dense._kalman_update(H, -dense.state.v_GI, R)
+        fast.update_zero_velocity(.05)
+        a, b = fast.state, dense.state
+        for attr in ('P', 'p_GI', 'v_GI', 'q_GI', 'b_g', 'b_a'):
+            np.testing.assert_allclose(getattr(a, attr), getattr(b, attr),
+                                       atol=1e-12, rtol=1e-12)
+        np.testing.assert_allclose(a.P, a.P.T, atol=1e-12)
+        assert np.linalg.eigvalsh(a.P).min() > -1e-12
+
+
+def test_translating_camera_accepts_feature_and_corrects_velocity():
+    from types import SimpleNamespace
+
+    f = make_msckf()
+    f.state.v_GI[0] = 1.
+    observations = []
+    for i in range(5):
+        # True motion is 10 cm/frame along X. Inject a lateral acceleration error.
+        for _ in range(10):
+            f.propagate(np.zeros(3), np.array([0., .02, 9.81]), .01)
+        f.augment_state(i)
+        observations.append((i, np.array([(.4 - .1 * (i + 1)) / 3., .1 / 3.])))
+    track = SimpleNamespace(observations=observations)
+    assert f._process_feature(track) is not None
+    before = abs(f.state.v_GI[1])
+    f.update_with_features([track])
+    assert abs(f.state.v_GI[1]) < before
