@@ -74,7 +74,7 @@ class FeatureManager:
         new_descs: np.ndarray,
         window_size: int,
     ) -> Tuple[List[Feature], List[Feature]]:
-        """Process one frame: update existing tracks, add new features."""
+        """Update tracks and add features in the rectified image's pixel coordinates."""
         self._frame_id += 1
         fid = self._frame_id
         marginalized = []
@@ -87,7 +87,7 @@ class FeatureManager:
 
             if i < len(valid_mask) and valid_mask[i]:
                 pt_px = pts_tracked[i]
-                pt_norm = self.camera.pixel_to_normalized(pt_px)
+                pt_norm = self.camera.rectified_to_normalized(pt_px)
                 feat.observations.append((fid, pt_norm))
                 feat.pixel_positions.append(pt_px)
                 still_active_pts.append(pt_px)
@@ -112,7 +112,7 @@ class FeatureManager:
 
         # Add new features
         for pt_px, desc in zip(new_pts, new_descs):
-            pt_norm = self.camera.pixel_to_normalized(pt_px)
+            pt_norm = self.camera.rectified_to_normalized(pt_px)
             feat = Feature(
                 id=self._next_id,
                 status=FeatureStatus.ACTIVE,

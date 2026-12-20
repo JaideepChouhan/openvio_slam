@@ -54,8 +54,13 @@ class PinholeCameraModel:
         return pts_undist.reshape(-1, 2)
 
     def pixel_to_normalized(self, pt: np.ndarray) -> np.ndarray:
+        """Normalize a raw, distorted sensor pixel."""
         pts = self.undistort_points(pt.reshape(1, 2))
-        u, v = pts[0]
+        return self.rectified_to_normalized(pts[0])
+
+    def rectified_to_normalized(self, pt: np.ndarray) -> np.ndarray:
+        """Normalize a point tracked on the image returned by undistort_image."""
+        u, v = pt
         return np.array([(u - self.cx) / self.fx,
                          (v - self.cy) / self.fy], dtype=float)
 

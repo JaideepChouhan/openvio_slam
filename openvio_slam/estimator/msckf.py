@@ -54,7 +54,10 @@ class MSCKF:
         self._dynamics[3:6, 6:9] = np.eye(3)
 
         sigma_px = config.get('pixel_noise', 1.0)
-        self.meas_noise = (sigma_px / camera_model.fx)**2
+        # Convert residuals and both Jacobians to pixels before null-space
+        # elimination. Isotropic pixel noise is anisotropic in normalized space.
+        self._pixel_scale = np.array([camera_model.fx, camera_model.fy])
+        self.meas_noise = sigma_px**2
 
     def propagate(self, gyro: np.ndarray, accel: np.ndarray, dt: float):
         """
@@ -201,7 +204,8 @@ class MSCKF:
             except ValueError:
                 return None
 
-            r[2*k:2*k+2] = np.asarray(uv_meas) - z_hat
+            r[2*k:2*k+2] = self._pixel_scale * (np.asarray(uv_meas) - z_hat)
+            J_proj = self._pixel_scale[:, None] * J_proj
 
             J_p_dtheta = hat(p_cam)
             J_p_dp     = -R_GC.T

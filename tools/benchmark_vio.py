@@ -51,32 +51,49 @@ def load(node, path, warmup_ms=0):
     return events
 
 
+def batch_stats(tracks, covariance, variance):
+    """Independent dense diagnostic before QR. Includes residuals removed by compression."""
+    from scipy.stats import chi2
+    h = np.vstack([x[0] for x in tracks])
+    r = np.concatenate([x[1] for x in tracks])
+    innovation = h @ covariance @ h.T + variance * np.eye(len(r))
+    nis = float(r @ np.linalg.solve(innovation, r))
+    return dict(tracks=len(tracks), dof=len(r), nis=nis, limit95=float(chi2.ppf(.95, len(r))))
+
+
 def replay(node, events, camera_shift_ns=0, trace_updates=False):
     times = {"/imu": [], "/image": []}
     states, stamps, image_ns, decisions = [], [], [], []
     def instrument(filter_):
         original = filter_._process_feature
+        passed = []
 
         def observe(feature, *args):
             result = original(feature, *args)
             decisions.append((feature.id, result is not None))
+            if trace_updates and result is not None:
+                passed.append(result)
             return result
 
         filter_._process_feature = observe
         if trace_updates:
-            update = filter_._kalman_update
+            update = filter_.update_with_features
 
-            def observe_update(h, residual, noise):
+            def observe_update(features):
+                passed.clear()
                 before_r = filter_.state.R_GI
                 before_p = filter_.state.p_GI.copy()
-                update(h, residual, noise)
+                prior = filter_.state.P.copy()
+                update(features)
+                if not passed:
+                    return
                 correction = cv2.Rodrigues(before_r.T @ filter_.state.R_GI)[0]
                 print("visual correction", dict(
-                    image_ns=original_ns, rows=len(residual),
+                    image_ns=original_ns, **batch_stats(passed, prior, filter_.meas_noise),
                     angle_deg=float(np.rad2deg(np.linalg.norm(correction))),
                     distance_m=float(np.linalg.norm(filter_.state.p_GI - before_p))))
 
-            filter_._kalman_update = observe_update
+            filter_.update_with_features = observe_update
         return filter_
 
     msckf = instrument(node._msckf)
