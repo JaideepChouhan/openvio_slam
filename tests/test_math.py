@@ -124,3 +124,16 @@ class TestQuaternion:
         q = np.array([np.cos(angle/2), 0, 0, np.sin(angle/2)])
         v_rot = quat_rotate(q, np.array([1.0, 0.0, 0.0]))
         assert np.allclose(v_rot, [0, 1, 0], atol=1e-10)
+
+
+def test_batched_rotation_injection_matches_hamilton_product():
+    from openvio_slam.utils.quaternion import apply_rotation_errors
+
+    rng = np.random.default_rng(31)
+    qs = [quat_normalize(q) for q in rng.normal(size=(6, 4))]
+    errors = rng.normal(size=(6, 3))
+    errors[:3] *= np.array([0., 1e-10, 1e-7])[:, None]
+    expected = [quat_normalize(quat_multiply(q, quat_exp(e)))
+                for q, e in zip(qs, errors)]
+    np.testing.assert_allclose(apply_rotation_errors(qs, errors), expected,
+                               rtol=1e-14, atol=1e-14)

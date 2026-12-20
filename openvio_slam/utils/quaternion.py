@@ -118,3 +118,26 @@ def quat_exp(delta_theta: np.ndarray) -> np.ndarray:
                       *(np.sin(half) / angle * delta_theta)])
 
     return quat_normalize(q)
+
+
+def apply_rotation_errors(quaternions, errors):
+    """Batch q * exp(error) for Hamilton (w,x,y,z), with unit outputs."""
+    angle = np.linalg.norm(errors, axis=1)
+    half = angle * 0.5
+    small = angle < 1e-7
+    # Same small-angle branch as quat_exp. Final normalization also cancels
+    # the common norm of each incremental quaternion.
+    scale = np.divide(np.sin(half), angle, out=np.full_like(angle, .5), where=~small)
+    a = np.where(small, 1., np.cos(half))
+    b, c, d = (errors * scale[:, None]).T
+    w, x, y, z = np.asarray(quaternions).T
+    result = np.column_stack((
+        w*a - x*b - y*c - z*d,
+        w*b + x*a + y*d - z*c,
+        w*c - x*d + y*a + z*b,
+        w*d + x*c - y*b + z*a,
+    ))
+    norms = np.linalg.norm(result, axis=1, keepdims=True)
+    if np.any(norms < 1e-10):
+        raise ValueError("Camera quaternion has near-zero norm")
+    return result / norms

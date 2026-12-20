@@ -61,3 +61,17 @@ Compute all pairwise bearing cosines as a small matrix product. Only the minimum
 Reuse rotations within each batch and compute the projection derivative once per observation. Discard completed tracks from the active dictionary while returning them to both consumers. Retain only the 50 frame durations used by diagnostics.
 
 Replay took **20.27 s wall and 20.27 CPU-s**. IMU mean/P95 was **0.996/1.82 ms** and image mean/P95 was **13.49/22.40 ms**. This saved 31% of the previous step's CPU time. The original decisions matched again. Maximum differences remained 9.58e-16 for states and 1.78e-15 for covariance. The near-zero parallax here favors early rejection. Moving scenes with accepted tracks require more work.
+
+## 05 · Batch the clone corrections
+
+The zero-velocity path still applied a separate exponential map, normalization and Hamilton product to every clone after each correction. Vectorizing these independent rotations reduces Python dispatch. The test compares the batch result with the original quaternion functions for zero, tiny and ordinary rotations. The filter also reuses its dynamics matrix and precomputes the process noise rate. This relies on the current scalar, isotropic noise per sensor and a rotation matrix with orthonormal columns. Revisit the shortcut if per-axis noise is introduced.
+
+| Full recording | Wall s | CPU-s | IMU mean / P95 ms | Image mean / P95 ms |
+|---|---:|---:|---:|---:|
+| Original pools, original math | 147.60 | 668.23 | 15.41 / 46.53 | 43.89 / 161.07 |
+| One worker per pool | 32.55 | 32.53 | 1.58 / 2.81 | 21.79 / 73.05 |
+| Block propagation, velocity correction, remove unused deltas | 29.55 | 29.54 | 1.01 / 1.84 | 22.63 / 77.73 |
+| Reuse camera geometry and gate early | 20.27 | 20.27 | 1.00 / 1.82 | 13.49 / 22.40 |
+| Batch clone corrections and reuse inertial matrices | 17.35 | 17.34 | 0.66 / 1.22 | 12.83 / 21.81 |
+
+The final row used 97.4% fewer process CPU-seconds than the first row and 46.7% fewer than the one-worker original math. All 951 frame timestamps and all 6,361 feature decisions matched. Maximum absolute differences were 8.75e-16 in the state trace and 1.67e-15 in the final covariance. Measured peak displacement remained 2.049 mm. The 44 software tests passed. These timings describe this machine and recording. The replay speedup includes contention and thermal effects from the active stack.

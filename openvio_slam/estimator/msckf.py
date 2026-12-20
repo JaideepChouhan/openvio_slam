@@ -8,7 +8,7 @@ Key papers:
     for Vision-aided Inertial Navigation", ICRA 2007.
 
 This implementation adds:
-    - RK4 IMU propagation
+    - First-order covariance propagation
     - Ground-robot constraints (ZUPT + planar)
     - Chi-squared outlier rejection
 """
@@ -44,6 +44,15 @@ class MSCKF:
         self.sigma_ba = config.get('accel_bias_walk', 0.001)
         self.gravity  = np.array([0, 0, -config.get('gravity', 9.81)])
 
+        # G rotates isotropic accelerometer noise by R. R I R.T = I, so
+        # G Q G.T is constant for the current per-sensor scalar noise model.
+        self._noise_rate = np.diag(np.repeat(
+            [self.sigma_g**2, 0., self.sigma_a**2, self.sigma_bg**2, self.sigma_ba**2], 3))
+        self._identity = np.eye(self.state.IMU_DIM)
+        self._dynamics = np.zeros_like(self._identity)
+        self._dynamics[0:3, 9:12] = -np.eye(3)
+        self._dynamics[3:6, 6:9] = np.eye(3)
+
         sigma_px = config.get('pixel_noise', 1.0)
         self.meas_noise = (sigma_px / camera_model.fx)**2
 
@@ -74,26 +83,11 @@ class MSCKF:
         s.p_GI = p_new
 
         # Error-state covariance propagation (linearized)
-        F_c = np.zeros((self.state.IMU_DIM, self.state.IMU_DIM))
-        F_c[0:3, 0:3]   = -hat(omega)
-        F_c[0:3, 9:12]  = -np.eye(3)
-        F_c[6:9, 0:3]   = -R @ hat(a_hat)
+        F_c = self._dynamics
+        F_c[0:3, 0:3] = -hat(omega)
+        F_c[6:9, 0:3] = -R @ hat(a_hat)
         F_c[6:9, 12:15] = -R
-        F_c[3:6, 6:9]   = np.eye(3)
-
-        Phi_IMU = np.eye(self.state.IMU_DIM) + F_c * dt
-
-        G_c = np.zeros((self.state.IMU_DIM, 12))
-        G_c[0:3,  0:3]   = -np.eye(3)
-        G_c[6:9,  3:6]   = -R
-        G_c[9:12, 6:9]   = np.eye(3)
-        G_c[12:15, 9:12] = np.eye(3)
-
-        Q_c = np.diag([self.sigma_g**2]*3  + [self.sigma_a**2]*3 +
-                       [self.sigma_bg**2]*3 + [self.sigma_ba**2]*3)
-        Q_d = G_c @ Q_c @ G_c.T * dt
-
-        self._propagate_covariance(Phi_IMU, Q_d)
+        self._propagate_covariance(self._identity + F_c * dt, self._noise_rate * dt)
 
     def _propagate_covariance(self, transition, noise):
         """The camera clones have identity dynamics and no process noise."""

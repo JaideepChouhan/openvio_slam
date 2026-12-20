@@ -11,7 +11,7 @@ The nominal state is corrected in the "apply error-state" step.
 import numpy as np
 from dataclasses import dataclass
 from typing import List
-from ..utils.quaternion import quat_to_rot, quat_normalize, quat_multiply, quat_exp
+from ..utils.quaternion import apply_rotation_errors, quat_to_rot, quat_normalize, quat_multiply, quat_exp
 from ..utils.so3 import hat
 
 
@@ -121,11 +121,14 @@ class VIOState:
         self.b_g  = self.b_g  + delta_x[9:12]
         self.b_a  = self.b_a  + delta_x[12:15]
 
-        for i, cam in enumerate(self.camera_window):
-            base = self.IMU_DIM + i * self.CAM_DIM
-            cam.q_GC = quat_normalize(
-                quat_multiply(cam.q_GC, quat_exp(delta_x[base:base+3])))
-            cam.p_GC = cam.p_GC + delta_x[base+3:base+6]
+        if not self.camera_window:
+            return
+        errors = delta_x[self.IMU_DIM:].reshape(self.n_cameras, self.CAM_DIM)
+        rotations = apply_rotation_errors(
+            [cam.q_GC for cam in self.camera_window], errors[:, :3])
+        for cam, q, dp in zip(self.camera_window, rotations, errors[:, 3:]):
+            cam.q_GC = q
+            cam.p_GC = cam.p_GC + dp
 
     def symmetrize_covariance(self):
         """Force P to be symmetric. Call every ~10 frames."""
