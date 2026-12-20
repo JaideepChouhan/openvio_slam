@@ -1,5 +1,7 @@
 # Why a 100 Hz IMU fell behind in OpenVIO-SLAM
 
+> **Follow-up** · The [optimization log](OPTIMIZATION_LOG.md) documents the subsequent permanent changes, full recording comparison and live validation. The rest of this report describes the original experiment.
+
 **A stationary VIO performance case study** · ROS 2 Jazzy · [Code tested at b0b6c80](https://github.com/JaideepChouhan/openvio_slam/tree/b0b6c802edad249d4cac34349a4e611bd15367af)
 
 The IMU publisher delivered about 100 samples per second. In a 40-second interval, the estimator processed only 34.8 per second while consuming most of an eight-thread laptop. **Limiting OpenBLAS to one thread restored about 100 IMU callbacks per second and cut sampled live estimator CPU use by about 80%.** Camera resolution, feature settings, filter equations and sensor rates stayed the same.

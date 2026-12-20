@@ -54,7 +54,7 @@ import time
 import cv2
 import yaml
 from pathlib import Path as FilePath
-import queue  # used for the image worker
+from openvio_slam.frontend.frame_queue import FrameQueue
 
 from openvio_slam.estimator.msckf import MSCKF
 from openvio_slam.frontend.orb_extractor import ORBExtractor
@@ -128,7 +128,7 @@ class OpenVIOSLAMNode(Node):
         self._tf_broadcaster = TransformBroadcaster(self)
 
         # Image worker with blocking queue (no busy‑wait)
-        self._img_queue = queue.Queue(maxsize=2)  # avoid unbounded memory
+        self._img_queue = FrameQueue()
         self._img_worker = threading.Thread(target=self._image_worker, daemon=True)
         self._img_worker.start()
 
@@ -137,7 +137,6 @@ class OpenVIOSLAMNode(Node):
         self._map_pub_timer = self.create_timer(0.5, self._timer_publish_map_points)
 
         self._frame_times = deque(maxlen=50)
-        self._img_dropped = 0
         self._n_imu = 0
         self._init_accel_buffer = []  # for gravity alignment during static init
 
@@ -426,38 +425,12 @@ class OpenVIOSLAMNode(Node):
                 self._msckf.state.v_GI = np.zeros(3)
 
     def _image_callback(self, msg: Image):
-        """Minimal-work callback. The heavy decoding/undistortion happens
-        in the worker thread, so the executor thread is free to service
-        the IMU callback at full rate.
-
-        The queue has maxsize=2, so if the worker is behind we drop the
-        incoming frame immediately. This is correct: for VIO, a stale
-        camera frame is worse than no camera frame — the IMU carries the
-        propagation in between, and we pick up the next fresh frame.
-        """
-        if not self._camera_ready:
-            return
-        try:
-            # Pass the raw ROS message through; do NOT decode here.
-            self._img_queue.put_nowait(msg)
-        except queue.Full:
-            # Dropped. The status counter below lets us see how often.
-            self._img_dropped += 1
+        if self._camera_ready:
+            self._img_queue.put(msg)
 
     def _image_worker(self):
-        """Blocking loop. On each wakeup, drain the queue and process only
-        the freshest frame. Any older frames are stale — for VIO, an image
-        that is 150 ms old is worse than no image, because the IMU has
-        already integrated past its true pose."""
         while True:
-            msg = self._img_queue.get()  # blocks until at least one frame
-            # Drain any queued frames, keep only the newest
-            while True:
-                try:
-                    msg = self._img_queue.get_nowait()
-                    self._img_dropped += 1
-                except queue.Empty:
-                    break
+            msg = self._img_queue.get()
             try:
                 h, w = msg.height, msg.width
                 bgr = np.frombuffer(msg.data, dtype=np.uint8).reshape(h, w, 3)
@@ -903,7 +876,9 @@ class OpenVIOSLAMNode(Node):
                 f"[{status}] IMU: {self._n_imu}  Frames: {self._frame_id}  MapPts: {n_map}")
             return
 
-        avg_ms = 1000 * np.mean(self._frame_times)
+        avg_ms = 1000 * np.mean(tuple(self._frame_times))
+        dropped, waits = self._img_queue.stats()
+        wait_ms = 1000 * np.percentile(waits, 95) if waits else 0.
         n_feats = self._feature_mgr.n_active if self._feature_mgr else 0
         p = self._msckf.state.p_GI if self._initialized else np.zeros(3)
 
@@ -914,7 +889,7 @@ class OpenVIOSLAMNode(Node):
             f"  Frames: {self._frame_id} | Avg: {avg_ms:.1f}ms | "
             f"Features: {n_feats} | MapPts: {n_map} | "
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
-            f"Drop: {self._img_dropped} | "
+            f"Drop: {dropped} | Queue P95: {wait_ms:.2f}ms | "
             f"IMU: {self._n_imu} ({imu_hz:.0f}Hz) | "
             f"ZUPT(imu={'Y' if zupt_imu else 'n'},"
             f"flow={self._last_visual_flow_px:.1f}px,"

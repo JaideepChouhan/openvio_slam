@@ -94,3 +94,48 @@ python3 "$motion" "$out/motion.npz" --reference "$out/motion-ref.npz"
 This deterministic test starts with known initial velocity and generates 12 seconds of planar acceleration and yaw, 1,200 noisy IMU samples, 120 camera poses and 192 landmark tracks. One track per batch contains a corrupted observation. It bypasses initialization, image tracking and hardware timing. It compares unaligned positions with the simulated ground truth at each camera time.
 
 Both revisions accepted the same 180 tracks and rejected the same 12. Position RMSE was **3.3685 cm** and peak error **7.8055 cm** for both. The largest state difference was 1.07e-12 and final covariance difference 2.20e-13. This supports equivalence of the filter under the simulated motion. It cannot establish moving accuracy on the robot.
+
+## 07 · Camera bursts and live deployment
+
+The [frame queue](openvio_slam/frontend/frame_queue.py) retains at most two images. A short burst now preserves order. When two frames are pending and the older frame has already waited over 25 ms, the worker skips it. Overflow evicts the oldest, preserving the latest input. The 25 ms budget is a tuning choice for this 15 Hz stream. It does not cap the delay of a lone frame. The new queue P95 measures local callback-to-worker wait over the most recent 150 processed images. It excludes camera exposure, network delay and DDS backlog.
+
+This change can alter the frames used live. It leaves sequential replay unchanged because the replay deliberately bypasses the queue. Separate tests use a controlled clock to exercise ordering, overflow and stale predecessor rejection.
+
+### Build and check
+
+Run the following from the package root with ROS 2 Jazzy sourced. Use a fresh launch after stopping any existing stack to avoid duplicate hardware access. The command below lists options without starting hardware.
+
+```bash
+(cd ../.. && colcon build --packages-select openvio_slam --symlink-install)
+source ../../install/setup.bash
+ros2 launch openvio_slam openvio_slam.launch.py --show-args
+```
+
+For the software suite use explicit collection. The standalone protocol test opens a serial port on import and must be left out of a running robot session.
+
+```bash
+OPENBLAS_NUM_THREADS=1 python3 - <<'PY'
+from pathlib import Path
+import openvio_slam
+import pytest
+files = sorted(str(p) for p in Path("tests").glob("test_*.py")
+               if p.name != "test_protocol.py")
+raise SystemExit(pytest.main(["-q", *files]))
+PY
+```
+
+### Final live sample
+
+After another rebuild and estimator-only restart, the startup log confirmed one thread per pool. Chrome was connected to the controller. No drive commands were issued by the experiment. The local controller was served on loopback because the original HTTPS page timed out. That temporary server and the phone's secure relay are external to these estimator changes.
+
+| Metric | Original live audit | Optimized live sample |
+|---|---:|---:|
+| VIO CPU, 100% = one logical processor | 638.65% | 56.87% |
+| IMU callbacks/s | 34.8 | 99.6 |
+| Processed images/s | 11.5 | 14.87 |
+| Queue drops | 23.3% | 0.34% |
+| Package temperature, spot reading | 98°C | 71°C |
+
+The new 72-second pidstat sample covered normal streaming. The six monitored stack processes totaled 121.37% CPU, excluding the browser and other desktop processes. The monitored core's thermal throttle counter stayed at 8,574. The source camera ran near 15 FPS. From the first initialized counter line to the one 60 seconds later, frame count rose from 68 to 960, drops from 0 to 3 and IMU count from 812 to 6,788. Thus 3 of 895 queued frames were dropped. The sampled rolling queue P95 ranged from 1.91 to 4.87 ms. Some rolling 50-frame processing means still exceeded 20 ms. The replay mean met the goal.
+
+Different sampling lengths, host temperature, browser load and scene content make live comparisons approximate. The queue target was met during this interval. Longer runs and different scenes may give different results. Image timestamps and IMU synchronization still need separate validation during motion.

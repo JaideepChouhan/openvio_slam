@@ -280,7 +280,7 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 [Optimization log and replay instructions](OPTIMIZATION_LOG.md) · [Benchmark tool](tools/benchmark_vio.py)
 
 **[Computation report — why a 100 Hz IMU fell behind](COMPUTATION_REPORT.md)**
-On an i7-8650U laptop, limiting OpenBLAS to one thread brought the live estimator back to about 100 IMU callbacks per second. The report walks through the measurements, a controlled replay and the limits of the experiment. The thread limit was temporary. This stationary test was separate from the trajectory benchmarks below.
+On an i7-8650U laptop, limiting OpenBLAS to one thread brought the live estimator back to about 100 IMU callbacks per second. The report walks through the measurements, a controlled replay and the limits of the experiment. The initial experiment used a temporary setting. The current launcher defaults to one thread per native pool for VIO. The [optimization log](OPTIMIZATION_LOG.md) tracks the permanent changes and separate synthetic motion test. The stationary experiment was separate from the trajectory benchmarks below.
 
 | Platform | Features | Window | Frame time | ATE (10 m loop) |
 |:---:|:---:|:---:|:---:|:---:|
