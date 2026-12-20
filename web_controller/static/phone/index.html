@@ -416,6 +416,56 @@ let frameTimer = null, fpsTimer = null, reconnectTimer = null;
 let isLandscape = true;
 let camFpsAccum = 0, camFpsDisplay = 0;
 let lastPublishMs = 0;
+const relay = location.protocol === 'https:' && location.port === '8443';
+let clockSocket, clockTimer, clockOffset, clockUpdated = -Infinity;
+let videoTime, videoCallback, previousTime = -Infinity;
+
+function synchronize() {
+  // One outstanding probe. Midpoint offset uses the least delayed recent RTT.
+  const socket = new WebSocket('wss://' + location.host + '/clock');
+  clockSocket = socket;
+  const samples = [];
+  let sent;
+  function probe() {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    if (sent !== undefined) {
+      if (performance.now() - sent > 3000) socket.close();
+      return;
+    }
+    sent = performance.now();
+    socket.send('time');
+  }
+  socket.onopen = () => {
+    probe();
+    clockTimer = setInterval(probe, 1000);
+  };
+  socket.onmessage = event => {
+    const end = performance.now();
+    const host = JSON.parse(event.data).host;
+    const rtt = end - sent;
+    const offset = host - (sent + end) / 2;
+    sent = undefined;
+    if (rtt > 150) return;
+    samples.push({rtt, offset, end});
+    while (end - samples[0].end > 15000) samples.shift();
+    const best = samples.reduce((a, b) => a.rtt < b.rtt ? a : b);
+    clockOffset = best.offset;
+    clockUpdated = end;
+    if (samples.length === 1) log('Host clock acquired, RTT ' + rtt.toFixed(1) + ' ms', 'ok');
+    if (samples.length < 6) probe();
+  };
+  socket.onclose = () => {
+    if (clockSocket !== socket) return;
+    clearInterval(clockTimer);
+    clockTimer = setTimeout(synchronize, 1500);
+  };
+}
+
+function trackFrame(now, metadata) {
+  // Presentation is a proxy when the browser omits hardware capture time.
+  videoTime = metadata.captureTime ?? metadata.presentationTime ?? now;
+  videoCallback = video.requestVideoFrameCallback(trackFrame);
+}
 
 const $ = id => document.getElementById(id);
 const video  = $('video');
@@ -545,6 +595,8 @@ async function startCamera() {
 // landscape, we just scale. The Pi receives an already-correct JPEG and does
 // zero rotation work.
 function startCameraLoop(fps) {
+  clearInterval(frameTimer);
+  clearInterval(fpsTimer);
   const interval = Math.round(1000 / fps);
 
   const vw = video.videoWidth;
@@ -563,6 +615,13 @@ function startCameraLoop(fps) {
 
     const ws = ros && ros.socket;
     if (ws && ws.bufferedAmount > 64 * 1024) return;
+
+    const tick = performance.now();
+    if (relay && tick - clockUpdated > 10000) return;
+    const frameTime = videoTime ?? tick;
+    const stampMs = relay ? frameTime + clockOffset : Date.now();
+    if (stampMs <= previousTime || tick - frameTime > 500) return;
+    previousTime = stampMs;
 
     // ── Fill canvas with the (possibly rotated, possibly scaled) frame ──
     if (needRotate) {
@@ -591,8 +650,8 @@ function startCameraLoop(fps) {
     // ────────────────────────────────────────────────────────────────────
 
     const now  = Date.now();
-    const sec  = Math.floor(now / 1000);
-    const nsec = (now % 1000) * 1000000;
+    const sec  = Math.floor(stampMs / 1000);
+    const nsec = Math.floor((stampMs - sec * 1000) * 1000000);
     const data = canvas.toDataURL('image/jpeg', JPEG_QUALITY).split(',')[1];
 
     imgTopic.publish({
@@ -628,7 +687,7 @@ function startCameraLoop(fps) {
 function connectROS(ip, port, fps) {
   if (ros) { try { ros.close(); } catch (_) {} }
 
-  ros = new ROSLIB.Ros({ url: `ws://${ip}:${port}` });
+  ros = new ROSLIB.Ros({ url: relay ? 'wss://' + location.host + '/camera' : `ws://${ip}:${port}` });
 
   ros.on('connection', () => {
     setWsStatus('ONLINE', 'ok');
@@ -681,6 +740,11 @@ function scheduleReconnect(ip, port, fps) {
 }
 
 function stopAll() {
+  clearInterval(clockTimer);
+  if (clockSocket) { clockSocket.onclose = null; clockSocket.close(); clockSocket = null; }
+  if (videoCallback != null) video.cancelVideoFrameCallback(videoCallback);
+  videoTime = undefined;
+  previousTime = clockUpdated = -Infinity;
   if (frameTimer)     { clearInterval(frameTimer);    frameTimer = null; }
   if (fpsTimer)       { clearInterval(fpsTimer);      fpsTimer   = null; }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -718,6 +782,10 @@ $('btn-connect').addEventListener('click', async () => {
   }
 
   log(`Publishing at ${fps} Hz`, 'info');
+  if (relay) {
+    synchronize();
+    if (video.requestVideoFrameCallback) videoCallback = video.requestVideoFrameCallback(trackFrame);
+  }
   connectROS(ip, port, fps);
 });
 
@@ -730,6 +798,10 @@ $('btn-stop').addEventListener('click', () => {
 
 document.addEventListener('DOMContentLoaded', () => {
   const host = window.location.hostname;
+  if (relay) {
+    $('port').value = location.port;
+    $('ip').disabled = $('port').disabled = true;
+  }
   if (host && host !== 'localhost' && host !== '127.0.0.1') {
     $('ip').value = host;
     log(`Auto-filled IP: ${host}`, 'ok');
@@ -741,7 +813,7 @@ log(`Will publish → ${TOPIC_COMPRESSED}`, 'info');
 log(`Frames will be stamped frame_id='${FRAME_ID}'`, 'info');
 log(`Target canvas: ${TARGET_W}×${TARGET_H}, rotation (if portrait): ${ROTATE_DEG}°`, 'info');
 log('If camera fails, you need HTTPS or enable insecure origins in Chrome.', 'warn');
-log('Note: phone and laptop clocks should be within ~50 ms for good SLAM.', 'info');
+if (relay) log('Secure relay with host clock sync', 'ok');
 </script>
 </body>
 </html>

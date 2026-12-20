@@ -277,6 +277,8 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 
 ## Estimator performance
 
+[Camera and IMU timestamp experiments](TIMESTAMP_SYNC.md)
+
 [Optimization log and replay instructions](OPTIMIZATION_LOG.md) · [Benchmark tool](tools/benchmark_vio.py)
 
 **[Computation report — why a 100 Hz IMU fell behind](COMPUTATION_REPORT.md)**
