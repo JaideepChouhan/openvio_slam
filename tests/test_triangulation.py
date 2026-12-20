@@ -64,3 +64,24 @@ class TestTriangulator:
             [(R1,t1),(R2,t2)], [obs1,obs2], min_parallax_deg=2.0, max_reproj_error=0.1)
         assert result is not None
         assert np.linalg.norm(result - p3d) < 0.1
+
+    def test_intermediate_pose_supplies_parallax(self):
+        point = np.array([.2, .1, 3.])
+        poses = [(np.eye(3), np.array([x, 0., 0.])) for x in (0., .4, 0.)]
+        obs = [self._obs(R, t, point) for R, t in poses]
+        np.testing.assert_allclose(self.tri.triangulate_dlt(poses, obs), point)
+
+
+def test_track_retirement_preserves_consumers():
+    from openvio_slam.frontend.feature_manager import FeatureManager
+    from openvio_slam.frontend.undistortion import PinholeCameraModel
+
+    cam = PinholeCameraModel(dict(fx=500, fy=500, cx=320, cy=240))
+    manager = FeatureManager({}, cam)
+    pts = np.array([[100., 150.], [150., 200.]], dtype=np.float32)
+    manager.process_frame(None, [], [], pts, np.zeros((2, 32)), 3)
+    manager.process_frame(None, pts, [True, False], [], [], 3)
+    assert len(manager._features) == 1
+    retired, active = manager.process_frame(None, pts[:1], [True], [], [], 3)
+    assert not active and not manager._features
+    assert len(retired) == 1 and retired[0].n_observations == 3

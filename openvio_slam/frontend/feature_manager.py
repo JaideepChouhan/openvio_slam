@@ -93,6 +93,7 @@ class FeatureManager:
                 still_active_pts.append(pt_px)
                 still_active_ids.append(feat_id)
             else:
+                del self._features[feat_id]
                 feat.status = FeatureStatus.LOST
                 if feat.n_observations >= self.min_track_length:
                     feat.status = FeatureStatus.MARGINALIZED
@@ -104,6 +105,7 @@ class FeatureManager:
             if fid - feat.first_frame + 1 >= window_size:
                 feat.status = FeatureStatus.MARGINALIZED
                 marginalized.append(feat)
+                del self._features[feat_id]
                 idx = still_active_ids.index(feat_id)
                 still_active_pts.pop(idx)
                 still_active_ids.pop(idx)

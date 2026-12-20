@@ -53,3 +53,11 @@ For a 15-state inertial block and 12 fixed camera poses, the camera-camera block
 The full pass took **29.55 s wall, 29.54 CPU-s**. IMU mean/P95 fell to **1.010/1.84 ms**. Image mean/P95 was 22.63/77.73 ms, slightly worse in this pass. Maximum differences were 9.58e-16 across frame states and 1.78e-15 in final covariance. All decisions matched. The mean IMU cost narrowly missed the target.
 
 The tests compare the block method with dense propagation at three window sizes and repeatedly compare the velocity correction with dense Joseph under rotation and acceleration. A separate translating-camera test verifies that a feature with sufficient parallax is accepted and reduces an injected velocity error. All 41 software tests passed. The serial hardware script was excluded.
+
+## 04 · Gate expensive operations early
+
+Compute all pairwise bearing cosines as a small matrix product. Only the minimum cosine needs an inverse cosine. Keep the filter's all-pairs gate even when the camera returns to its starting pose. In the separate visualization pass the original first/last gate can run before the DLT solve. This changes which rejection reason gets counted first. The two paths retain separate poses and thresholds because the map uses corrected poses.
+
+Reuse rotations within each batch and compute the projection derivative once per observation. Discard completed tracks from the active dictionary while returning them to both consumers. Retain only the 50 frame durations used by diagnostics.
+
+Replay took **20.27 s wall and 20.27 CPU-s**. IMU mean/P95 was **0.996/1.82 ms** and image mean/P95 was **13.49/22.40 ms**. This saved 31% of the previous step's CPU time. The original decisions matched again. Maximum differences remained 9.58e-16 for states and 1.78e-15 for covariance. The near-zero parallax here favors early rejection. Moving scenes with accepted tracks require more work.

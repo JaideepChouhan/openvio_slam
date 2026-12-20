@@ -50,8 +50,8 @@ def replay(node, events):
     msckf = node._msckf
     original = msckf._process_feature
 
-    def observe(feature):
-        result = original(feature)
+    def observe(feature, *args):
+        result = original(feature, *args)
         decisions.append((feature.id, result is not None))
         return result
 

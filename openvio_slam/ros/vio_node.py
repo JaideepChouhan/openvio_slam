@@ -34,6 +34,7 @@ Revision 2 — fixes from first test run:
      too high, which was the root source of noisy trajectory).
 """
 import os
+from collections import deque
 
 if __name__ == "__main__":
     os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
@@ -135,7 +136,7 @@ class OpenVIOSLAMNode(Node):
         self._stats_timer = self.create_timer(5.0, self._print_stats)
         self._map_pub_timer = self.create_timer(0.5, self._timer_publish_map_points)
 
-        self._frame_times = []
+        self._frame_times = deque(maxlen=50)
         self._img_dropped = 0
         self._n_imu = 0
         self._init_accel_buffer = []  # for gravity alignment during static init
@@ -677,7 +678,7 @@ class OpenVIOSLAMNode(Node):
         reject_depth    = 0
         accepted        = 0
 
-        cam_dict = {cam.frame_id: cam for cam in cam_window}
+        cam_dict = {cam.frame_id: (cam.R_GC, cam.p_GC) for cam in cam_window}
         new_pts = []
 
         for feat in marginalized_features:
@@ -691,11 +692,23 @@ class OpenVIOSLAMNode(Node):
             for frame_id, uv_norm in feat.observations:
                 cam = cam_dict.get(frame_id)
                 if cam is not None:
-                    poses.append((cam.R_GC, cam.p_GC))
+                    poses.append(cam)
                     obs_norm.append(np.asarray(uv_norm, dtype=np.float64))
 
             if len(poses) < 3:
                 reject_no_obs += 1
+                continue
+
+            # Reject low-parallax tracks before building or solving a DLT system.
+            bearing_0 = poses[0][0] @ np.array([obs_norm[0][0], obs_norm[0][1], 1.0])
+            bearing_0 /= np.linalg.norm(bearing_0)
+            bearing_n = poses[-1][0] @ np.array([obs_norm[-1][0], obs_norm[-1][1], 1.0])
+            bearing_n /= np.linalg.norm(bearing_n)
+            cos_ang = float(np.clip(bearing_0 @ bearing_n, -1.0, 1.0))
+            parallax_deg = np.degrees(np.arccos(cos_ang))
+
+            if parallax_deg < 2.0: # was 0.5
+                reject_parallax += 1
                 continue
 
             p3d = self._triangulate_dlt(poses, obs_norm)
@@ -716,18 +729,6 @@ class OpenVIOSLAMNode(Node):
 
             if behind:
                 reject_behind += 1
-                continue
-
-            # Parallax check (relaxed)
-            bearing_0 = poses[0][0] @ np.array([obs_norm[0][0], obs_norm[0][1], 1.0])
-            bearing_0 /= np.linalg.norm(bearing_0)
-            bearing_n = poses[-1][0] @ np.array([obs_norm[-1][0], obs_norm[-1][1], 1.0])
-            bearing_n /= np.linalg.norm(bearing_n)
-            cos_ang = float(np.clip(bearing_0 @ bearing_n, -1.0, 1.0))
-            parallax_deg = np.degrees(np.arccos(cos_ang))
-
-            if parallax_deg < 2.0: # was 0.5
-                reject_parallax += 1
                 continue
 
             fx = self._camera_model.fx
@@ -902,7 +903,7 @@ class OpenVIOSLAMNode(Node):
                 f"[{status}] IMU: {self._n_imu}  Frames: {self._frame_id}  MapPts: {n_map}")
             return
 
-        avg_ms = 1000 * np.mean(self._frame_times[-50:])
+        avg_ms = 1000 * np.mean(self._frame_times)
         n_feats = self._feature_mgr.n_active if self._feature_mgr else 0
         p = self._msckf.state.p_GI if self._initialized else np.zeros(3)
 

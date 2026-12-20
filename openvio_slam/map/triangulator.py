@@ -33,22 +33,14 @@ class Triangulator:
 
         n = len(poses)
 
-        # Parallax check
-        bearings = []
-        for (R_GC, _), obs in zip(poses, observations):
-            ray_cam = np.array([obs[0], obs[1], 1.0])
-            ray_cam /= np.linalg.norm(ray_cam)
-            ray_world = R_GC @ ray_cam
-            bearings.append(ray_world)
-
-        max_parallax = 0.0
-        for i in range(n):
-            for j in range(i+1, n):
-                cos_angle = np.clip(np.dot(bearings[i], bearings[j]), -1, 1)
-                angle_deg = np.degrees(np.arccos(cos_angle))
-                max_parallax = max(max_parallax, angle_deg)
-
-        if max_parallax < min_parallax_deg:
+        # The largest bearing angle corresponds to the smallest dot product.
+        rays = np.ones((n, 3))
+        rays[:, :2] = observations
+        rays /= np.linalg.norm(rays, axis=1, keepdims=True)
+        rotations = np.asarray([rotation for rotation, _ in poses])
+        bearings = (rotations @ rays[..., None])[..., 0]
+        min_cosine = np.min(bearings @ bearings.T)
+        if np.degrees(np.arccos(np.clip(min_cosine, -1., 1.))) < min_parallax_deg:
             return None
 
         # DLT system

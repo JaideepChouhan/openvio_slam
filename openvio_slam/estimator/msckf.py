@@ -139,8 +139,10 @@ class MSCKF:
         H_stack = []
         r_stack = []
 
+        # All tracks in the batch use the same pre-correction camera poses.
+        cameras = self._camera_poses()
         for feat in marginalized_features:
-            result = self._process_feature(feat)
+            result = self._process_feature(feat, cameras)
             if result is not None:
                 H_tilde, r_tilde = result
                 H_stack.append(H_tilde)
@@ -161,26 +163,24 @@ class MSCKF:
         R_noise = np.eye(len(r_all)) * self.meas_noise
         self._kalman_update(H_all, r_all, R_noise)
 
-    def _process_feature(self, feat):
-        """Process one marginalized feature. Returns (H_tilde, r_tilde) or None."""
-        obs_frame_ids  = [frame_id for frame_id, _ in feat.observations]
-        obs_normalized = [uv for _, uv in feat.observations]
+    def _camera_poses(self):
+        return {cam.frame_id: (i, (cam.R_GC, cam.p_GC))
+                for i, cam in enumerate(self.state.camera_window)}
 
-        cam_indices = []
-        obs_for_cams = []
-        for frame_id, uv in zip(obs_frame_ids, obs_normalized):
-            for i, cam in enumerate(self.state.camera_window):
-                if cam.frame_id == frame_id:
-                    cam_indices.append(i)
-                    obs_for_cams.append(uv)
-                    break
+    def _process_feature(self, feat, cameras=None):
+        """Process one marginalized feature. Returns (H_tilde, r_tilde) or None."""
+        if cameras is None:
+            cameras = self._camera_poses()
+        cam_indices, poses, obs_for_cams = [], [], []
+        for frame_id, uv in feat.observations:
+            if frame_id in cameras:
+                i, pose = cameras[frame_id]
+                cam_indices.append(i)
+                poses.append(pose)
+                obs_for_cams.append(uv)
 
         if len(cam_indices) < 3:
             return None
-
-        poses = [(self.state.camera_window[i].R_GC,
-                  self.state.camera_window[i].p_GC)
-                 for i in cam_indices]
 
         try:
             p3d_world = self.triangulator.triangulate_dlt(poses, obs_for_cams)
@@ -193,23 +193,19 @@ class MSCKF:
         n_obs = len(cam_indices)
         H = np.zeros((2 * n_obs, self.state.state_dim))
         r = np.zeros(2 * n_obs)
-        all_valid = True
+        H_f = np.zeros((2 * n_obs, 3))
 
         for k, (cam_idx, uv_meas) in enumerate(zip(cam_indices, obs_for_cams)):
-            cam = self.state.camera_window[cam_idx]
-            R_GC = cam.R_GC
-            p_GC = cam.p_GC
+            R_GC, p_GC = poses[k]
             p_cam = R_GC.T @ (p3d_world - p_GC)
 
             if p_cam[2] < 0.1:
-                all_valid = False
-                break
+                return None
 
             try:
                 z_hat, J_proj = self.camera.project_point(p_cam)
             except ValueError:
-                all_valid = False
-                break
+                return None
 
             r[2*k:2*k+2] = np.asarray(uv_meas) - z_hat
 
@@ -220,22 +216,7 @@ class MSCKF:
             H[2*k:2*k+2, cam_col:cam_col+3]   = J_proj @ J_p_dtheta
             H[2*k:2*k+2, cam_col+3:cam_col+6] = J_proj @ J_p_dp
 
-        if not all_valid:
-            return None
-
-        # Null-space projection
-        H_f = np.zeros((2 * n_obs, 3))
-        for k, cam_idx in enumerate(cam_indices):
-            cam = self.state.camera_window[cam_idx]
-            R_GC = cam.R_GC
-            p_cam = R_GC.T @ (p3d_world - cam.p_GC)
-            if p_cam[2] < 1e-6:
-                return None
-            _, J_proj = self.camera.project_point(p_cam)
             H_f[2*k:2*k+2, :] = J_proj @ R_GC.T
-
-        if H_f.shape[0] <= H_f.shape[1]:
-            return None
 
         Q_null, _ = np.linalg.qr(H_f, mode='complete')
         A = Q_null[:, 3:]
