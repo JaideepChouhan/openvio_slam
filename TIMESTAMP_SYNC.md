@@ -100,8 +100,46 @@ The revised interval also rejected one image for excessive lag and received 5,97
 
 The revised recording contained 6,292 IMU samples, 865 images and 795 odometry messages. All three timestamp streams increased strictly. The median/P95 image receipt minus stamp was 109.14/321.83 ms. Odometry receipt minus stamp was 247.51/481.39 ms. Therefore downstream control must account for delayed poses even with aligned filter time. Of 795 odometry headers, 36 preceded the recorded image span. Within that span 757 of 759 matched an image stamp exactly. Two had no matching recorded image. Header equality checks publication consistency only. The delayed-rotation test checks actual pose time.
 
-### Remaining accuracy work
+## 6. Measure residual delay from hand rotations
 
-- The phone page estimates host time. Browser capture metadata, display scheduling, path asymmetry and IMU sensor filtering still leave unknown physical delay. A synchronized moving reference or a rotational calibration sequence is needed to estimate it.
-- Static initialization assumes rest and still uses the existing fallback. After an outage or timestamp reset, stop the platform and reinitialize. A new origin is a discontinuity for downstream consumers.
-- Hardware motion accuracy, long-term clock drift, high CPU contention and hotspot changes need separate trials. No motor commands were sent for this experiment. Do not infer a trajectory accuracy improvement from queue metrics or endpoint drift.
+The December 20 router session used the same phone mounting throughout, 640×480 BGR8 images, the 15 FPS phone setting, and a roughly 100 Hz serial IMU. The operator turned the rigid assembly by hand. No motor commands were sent. Raw recordings stay local.
+
+| Recording | IMU | Images | Image receipt minus header, median / P95 ms | Result |
+|---|---:|---:|---:|---|
+| Original baseline 093621 | 6,791 | 1,006 | 1490.65 / 1511.12 | Insufficient sustained rotation |
+| Synchronized hotspot 104517 | 6,292 | 865 | 109.14 / 321.83 | Insufficient rotation |
+| Router stationary 184332 | 11,743 | 1,654 | 86.89 / 132.11 | Insufficient rotation |
+| First turns 184732 | 7,272 | 1,039 | 82.80 / 124.01 | 881 tracked image pairs |
+| Independent turns 185113 | 6,278 | 890 | 82.93 / 133.66 | 885 tracked image pairs |
+
+Every in-span odometry header in the router stationary bag matched an image header (1,654/1,654). The three controls all failed the motion check as intended. The legacy baseline cannot validate the physical delay. Its wall-clock error belongs to a different timestamp pipeline.
+
+### Reproduce the measurement
+
+Record /image, /camera_info and /imu with the synchronized phone page. Start and finish at rest. Use a rigid mounting, a well-lit static scene, distant features, different rotation speeds, brief stops and reversals. Multiple independent rotation axes are needed to estimate the mounting orientation. Keep translation small. Use two different sequences. From a ROS 2 shell in the checkout, run the following commands with the two bag directories.
+
+```bash
+python3 tools/estimate_time_offset.py "$FIRST" --output /tmp/turn_fit.json
+python3 tools/estimate_time_offset.py "$REPEAT" --reference /tmp/turn_fit.json
+python3 tools/estimate_time_offset.py "$REPEAT"
+```
+
+The [offline estimator](tools/estimate_time_offset.py) uses forward/backward optical flow, undistorts tracked points and fits a proper rotation from current bearings into previous bearings. Dividing the rotation vector by frame duration gives an average camera angular rate. This is an approximation for small increments. Translation, nearby objects, motion blur, rolling shutter and incorrect intrinsics can all bias it.
+
+The sign convention is **IMU time = image header + offset**. For each trial shift from −250 to +250 ms, integrate the piecewise-linear gyro signal over the shifted image interval, then divide by the interval length. All candidates use the same pairs. Intervals crossing IMU gaps over 50 ms are excluded. The first part of the motion determines the camera-to-IMU rotation R_IC and the shift by minimizing a robust angular-rate loss (Huber threshold 0.12 rad/s) with an SVD rotation fit. The second part uses the frozen rotation. A guard interval separates the two. The reported RMS and median errors use unweighted Euclidean vector residuals. The reference mode freezes both parameters.
+
+Low excitation, unreliable tracks, ambiguous or boundary minima, disagreement over 15 ms between halves, and lack of validation gain prevent a successful calibration. A weak second singular value suppresses the mounting matrix. These thresholds are screening rules. The 1 ms search step does not establish 1 ms accuracy.
+
+### Results
+
+The first fit selected **−47 ms** using 365 pairs. The later turns favored −48 ms. We froze −47 ms and R_IC before scoring the independent recording. Re-fitting the repeat afterward gave −53 ms with a −51 ms validation minimum. Its weaker second axis did not support a new mounting matrix.
+
+| Evaluation set | Pairs | RMS at 0 → −47 ms, rad/s | Median at 0 → −47 ms, rad/s | RMS reduction |
+|---|---:|---:|---:|---:|
+| First fit | 365 | 0.2604 → 0.2358 | 0.1461 → 0.0893 | 9.5% |
+| Later turns | 362 | 0.2951 → 0.2438 | 0.1422 → 0.0686 | 17.4% |
+| Independent recording | 852 | 0.1205 → 0.1049 | 0.0636 → 0.0291 | 12.9% |
+
+The independent median fell by 54.2%. The negative sign means that the image corresponds to earlier IMU data. This is an effective difference between the two sensor pipelines, including their time references and filtering. The approximately 83 ms arrival delay measures something different. A new phone, browser, mounting or capture timing mode warrants a fresh test.
+
+The independent zero-shift RMS rose to 0.5383 rad/s when the identity matrix from the uncalibrated configuration replaced the first rotation fit. The estimated orientation is about 177° from identity. This is strong evidence of a mounting convention problem. The estimate does not recover the camera translation, and these tests have no external position or attitude ground truth. Keep the mounting result experimental until the estimator and TF conventions agree.
