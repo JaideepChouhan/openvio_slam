@@ -200,3 +200,34 @@ def test_integrated_acceleration_noise_position_velocity_cross_block():
     f.propagate(np.zeros(3), np.array([0., 0., 9.81]), dt)
     expected = np.kron(np.array([[dt**3/3, dt**2/2], [dt**2/2, dt]]), np.eye(3)*.1**2)
     np.testing.assert_allclose(f.state.P[3:9, 3:9], expected, atol=1e-12)
+
+
+def test_batched_reset_matches_scalar_jacobians():
+    from openvio_slam.utils.so3 import right_jacobian, right_jacobians
+    rng = np.random.default_rng(23)
+    errors = np.vstack([np.zeros(3), [1e-9, 0., 0.], rng.normal(0, .15, (13, 3))])
+    expected = np.stack([right_jacobian(d) for d in errors])
+    np.testing.assert_allclose(right_jacobians(errors), expected, atol=1e-13, rtol=0.)
+
+
+def test_projected_track_is_invariant_to_global_translation_and_yaw():
+    from openvio_slam.utils.quaternion import quat_exp
+    f = make_filter()
+    track = SimpleNamespace(observations=[])
+    point = np.array([.2, -.1, 3.])
+    for i in range(5):
+        f.state.q_GI = quat_exp(np.array([.01*i, .05*i, -.03*i]))
+        f.state.p_GI = np.array([.12*i, .02*i, .03])
+        f.augment_state(i)
+        cam = f.state.camera_window[-1]
+        v = cam.R_GC.T @ (point - cam.p_GC)
+        track.observations.append((i, v[:2] / v[2]))
+    h, _ = f._process_feature(track)
+    gauge = np.zeros((f.state.state_dim, 4))
+    up = np.array([0., 0., 1.])
+    for i, cam in enumerate(f.state.camera_window):
+        j = 15 + 6*i
+        gauge[j:j+3, 3] = cam.R_GC.T @ up
+        gauge[j+3:j+6, 3] = np.cross(up, cam.p_GC)
+        gauge[j+3:j+6, :3] = np.eye(3)
+    np.testing.assert_allclose(h @ gauge, 0., atol=1e-10)

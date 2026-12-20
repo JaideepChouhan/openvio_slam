@@ -13,8 +13,8 @@ from openvio_slam.frontend.undistortion import PinholeCameraModel
 from openvio_slam.utils.so3 import exp_map
 
 
-def simulate():
-    rng = np.random.default_rng(103)
+def simulate(seed=103):
+    rng = np.random.default_rng(seed)
     camera = PinholeCameraModel(dict(fx=517., fy=518., cx=320., cy=240.))
     filt = MSCKF(dict(window_size=12, pixel_noise=.5), camera,
                  dict(R_IC=np.eye(3), p_IC=np.zeros(3)))
@@ -61,14 +61,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--trials", type=int, default=1,
+                        help="Run consecutive seeds starting at 103, stacking the output traces")
     args = parser.parse_args()
-    data = simulate()
+    if args.trials < 1:
+        parser.error("--trials must be positive")
+    runs = [simulate(103 + i) for i in range(args.trials)]
+    data = runs[0] if len(runs) == 1 else {
+        key: np.stack([run[key] for run in runs]) for key in runs[0]}
     np.savez(args.output, **data)
-    errors = np.linalg.norm(data["states"][:, :3] - data["truth"], axis=1)
+    errors = np.linalg.norm(data["states"][..., :3] - data["truth"], axis=-1)
     accepted = int(data["decisions"].sum())
     print("position RMSE (m)", np.sqrt(np.mean(errors**2)),
-          "peak (m)", errors.max(), "accepted", accepted, "/", len(data["decisions"]))
-    if not 0 < accepted < len(data["decisions"]):
+          "peak (m)", errors.max(), "accepted", accepted, "/", data["decisions"].size)
+    if len(runs) > 1:
+        print("trial RMSE [min, median, max] (m)",
+              np.percentile(np.sqrt(np.mean(errors**2, axis=1)), [0, 50, 100]))
+    if any(not 0 < run["decisions"].sum() < run["decisions"].size for run in runs):
         raise RuntimeError("Expected both accepted and rejected features")
     if args.reference:
         with np.load(args.reference) as ref:

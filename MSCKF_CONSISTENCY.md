@@ -99,3 +99,50 @@ Numerical central differences check all 15 transition columns and full posterior
 All 95 batch decisions matched dense NIS calculations. The final covariance matrices were symmetric and positive semidefinite within 1e−11. The fitted repeat's original 31.156 s correction was 0.27° and 0.040 m. The repeat with default settings fused only 19 tracks after three batch rejections. On the first run, the largest default visual correction and the largest fitted position correction both increased. These results justify keeping the fitted mounting and timing opt-in. Rotation agreement tests share imagery with the estimator. No independent pose reference is available to measure trajectory accuracy or validate state error against the reported covariance on hardware.
 
 The original baseline with its historical +1400 ms offline alignment changed from 2.285 to 2.229 mm peak position magnitude (950 → 948 initialized states). The router stationary control changed from 12.08 to 15.76 mm (1,601 → 1,563 states). The stationary rate check changes the startup boundary. Neither control fused a visual track. The deterministic 12 s synthetic check changed from 33.685 to 34.008 mm position RMSE. These mixed translation results remain a limitation.
+
+## 5. Cost and reproducibility
+
+Resetting a dozen camera blocks one by one added Python work to the stationary velocity update. Compute the right Jacobians together and transform the affected rows and columns in batches. With twelve clones and 300 updates per timing block, the individual implementation measured about 454–554 µs per zero-velocity update and the batched implementation 306–321 µs. The earlier implementation without covariance transport measured about 204 µs. These microbenchmarks isolate correction cost and exclude feature tracking.
+
+For the full 62.94 s repeat, I pinned sequential replay to one logical CPU with one BLAS thread, one OpenCV thread, fitted mounting, −47 ms timing and tracing disabled. Run order was old, new, new, old. The original CPU times were 8.396 and 8.066 s. Updated CPU times were 8.833 and 7.685 s. The means differ by around 0.3%, smaller than the variation between runs. This comparison excludes reading the bag and the live ROS and camera stack.
+
+The [synthetic motion check](tools/check_motion.py) now accepts multiple seeds. For 20 matched 12 s trials (seeds 103–122), pooled position RMSE was 109.97 mm originally and 109.72 mm afterward. The median trial moved from 85.44 to 85.87 mm. Thirteen trials improved and seven worsened. Both variants passed 3,600 of 3,840 tracks individually. These trials use known trajectories and injected measurement noise. They bypass the phone, tracking and startup. This is a regression test with no clear translation gain.
+
+### Replay instructions
+
+Source ROS 2 and the workspace. Follow [the mount preparation and timing steps](TIMESTAMP_SYNC.md#reproduce-the-comparison) to set FIRST, REPEAT and create the temporary fitted YAML and JSON. Use a clean directory for each revision and setting. For a comparison with the baseline, run the same benchmark from a separate checkout of 3524089. The original replay has no joint diagnostic. Compare one setting at a time with the same original image stamps. The identity setting omits the YAML override. The default also omits the time shift.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=87
+out=$(mktemp -d)
+python3 tools/benchmark_vio.py "$REPEAT" "$out/fitted.npz" \
+  --warmup-ms 250 --camera-shift-ms -47 --extrinsic-yaml /tmp/turn_mount.yaml \
+  --trace-updates > "$out/fitted.log"
+python3 tools/rotation_report.py "$REPEAT" /tmp/turn_fit.json "$out/fitted.npz"
+python3 tools/benchmark_vio.py "$FIRST" "$out/default.npz" --warmup-ms 250
+python3 tools/benchmark_vio.py "$LEGACY" "$out/legacy.npz" --camera-shift-ms 1400
+python3 tools/benchmark_vio.py "$STATIONARY" "$out/stationary.npz"
+python3 tools/check_motion.py "$out/trials.npz" --trials 20
+```
+
+LEGACY denotes the old unsynchronized 093621 recording and STATIONARY denotes the 184332 router control. The +1400 ms workaround belongs only to the legacy recording. Use the new check_motion.py by absolute path from either checkout to select the filter version through the working directory. The rotation reporter accepts multiple traces for a shared intersection. Hardware bags and local traces are excluded from these commits.
+
+### Verification and limits
+
+Across all five motion settings and two controls, the batch implementation preserved the original sample stamps and every individual gate decision from section 4. The maximum absolute differences from the scalar reset were 8.13e−9 or less for state elements and 4.66e−11 or less for covariance elements. Small floating point differences can exceed the strict 1e−9 reference comparison on the first default replay.
+
+The ROS package built successfully. An isolated 16 s playback through the installed node with −47 ms and the default mounting received 228 images. All 162 emitted odometry stamps and 162 TF stamps matched image time minus 47 ms. No motor commands or live sensors were used.
+
+Run the 75 software tests from the repository root. The excluded protocol script opens a physical serial port.
+
+```bash
+python3 - <<'PY'
+import glob
+import openvio_slam
+import pytest
+files = [p for p in glob.glob("tests/test*.py") if p != "tests/test_protocol.py"]
+raise SystemExit(pytest.main(["-q", *files]))
+PY
+```
+
+The [consistency tests](tests/test_visual_consistency.py) also check that projected visual constraints leave common global translation and yaw unconstrained at a single linearization. That check is local. It cannot prove long-term observability consistency across changing linearization points. The main remaining risks are the unverified rigid transform, large position corrections on some turns, the existing scale fallback and the lack of an independently measured path. Validate those before enabling a new mounting configuration or claiming metric SLAM accuracy.

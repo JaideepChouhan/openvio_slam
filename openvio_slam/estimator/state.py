@@ -12,7 +12,7 @@ import numpy as np
 from dataclasses import dataclass
 from typing import List
 from ..utils.quaternion import apply_rotation_errors, quat_to_rot, quat_normalize, quat_multiply, quat_exp
-from ..utils.so3 import hat, right_jacobian
+from ..utils.so3 import hat, right_jacobians
 
 
 @dataclass
@@ -138,11 +138,12 @@ class VIOState:
         self.apply_error_state(delta)
         # d Log(Exp(-delta) Exp(delta+e)) / de at e=0 is J_r(delta).
         # Transform both sides, including all cross-covariances, in blocks.
-        for start in (0, *range(self.IMU_DIM, self.state_dim, self.CAM_DIM)):
-            sl = slice(start, start + 3)
-            reset = right_jacobian(delta[sl])
-            posterior[sl, :] = reset @ posterior[sl, :]
-            posterior[:, sl] = posterior[:, sl] @ reset.T
+        starts = np.arange(self.n_cameras + 1) * self.CAM_DIM + (self.IMU_DIM - self.CAM_DIM)
+        starts[0] = 0
+        rows = starts[:, None] + np.arange(3)
+        reset = right_jacobians(delta[rows])
+        posterior[rows] = reset @ posterior[rows]
+        posterior.T[rows] = reset @ posterior.T[rows]
         self.P = posterior
 
     def symmetrize_covariance(self):

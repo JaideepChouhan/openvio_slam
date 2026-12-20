@@ -124,6 +124,22 @@ def right_jacobian(phi: np.ndarray) -> np.ndarray:
             + (theta - np.sin(theta)) / (theta ** 3) * (K @ K))
 
 
+def right_jacobians(vectors: np.ndarray) -> np.ndarray:
+    """Batched J_r for rows of IMU and clone rotation corrections."""
+    vectors = np.asarray(vectors, dtype=float)
+    x, y, z = vectors.T
+    skew = np.zeros((len(vectors), 3, 3))
+    skew[:, 0, 1], skew[:, 0, 2] = -z, y
+    skew[:, 1, 0], skew[:, 1, 2] = z, -x
+    skew[:, 2, 0], skew[:, 2, 1] = -y, x
+    theta = np.linalg.norm(vectors, axis=1)
+    small = theta < 1e-7
+    t = np.where(small, 1., theta)
+    a = np.where(small, .5, (1. - np.cos(t)) / t**2)
+    b = np.where(small, 0., (t - np.sin(t)) / t**3)
+    return np.eye(3) - a[:, None, None] * skew + b[:, None, None] * (skew @ skew)
+
+
 def right_jacobian_inverse(phi: np.ndarray) -> np.ndarray:
     """Inverse of the right Jacobian, J_r_inv(phi)."""
     phi = np.asarray(phi, dtype=float).ravel()
