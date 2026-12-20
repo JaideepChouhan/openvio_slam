@@ -75,3 +75,22 @@ The zero-velocity path still applied a separate exponential map, normalization a
 | Batch clone corrections and reuse inertial matrices | 17.35 | 17.34 | 0.66 / 1.22 | 12.83 / 21.81 |
 
 The final row used 97.4% fewer process CPU-seconds than the first row and 46.7% fewer than the one-worker original math. All 951 frame timestamps and all 6,361 feature decisions matched. Maximum absolute differences were 8.75e-16 in the state trace and 1.67e-15 in the final covariance. Measured peak displacement remained 2.049 mm. The 44 software tests passed. These timings describe this machine and recording. The replay speedup includes contention and thermal effects from the active stack.
+
+## 06 · Live check and a moving counterexample to the stationary test
+
+Rebuilt the package with colcon and restarted only the estimator. The phone, serial publisher, relay, ROS bridge and browser controller stayed online. In a 65-second pidstat sample the estimator consumed **62.27%** of one logical CPU. The six monitored stack processes together used about 133%. The package sensor read 74°C at the end and the sampled thermal throttle counter did not increase.
+
+Over a 60-second counter interval, 5,976 IMU callbacks gave 99.6 Hz. The node processed 884 frames and dropped 12 of 896 in its queue (**1.34%**). This missed the below-1% goal even though average service times were within budget. The old queue drained every pending pair to a single frame regardless of waiting time. Arrival bursts can cause losses even when the worker can catch up.
+
+The reference replay accepted no feature constraints. To exercise moving visual updates, run this after the reproduction steps above.
+
+```bash
+motion="$PWD/tools/check_motion.py"
+export OPENBLAS_NUM_THREADS=1
+(cd "$out/base" && python3 "$motion" "$out/motion-ref.npz")
+python3 "$motion" "$out/motion.npz" --reference "$out/motion-ref.npz"
+```
+
+This deterministic test starts with known initial velocity and generates 12 seconds of planar acceleration and yaw, 1,200 noisy IMU samples, 120 camera poses and 192 landmark tracks. One track per batch contains a corrupted observation. It bypasses initialization, image tracking and hardware timing. It compares unaligned positions with the simulated ground truth at each camera time.
+
+Both revisions accepted the same 180 tracks and rejected the same 12. Position RMSE was **3.3685 cm** and peak error **7.8055 cm** for both. The largest state difference was 1.07e-12 and final covariance difference 2.20e-13. This supports equivalence of the filter under the simulated motion. It cannot establish moving accuracy on the robot.
