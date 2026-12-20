@@ -82,3 +82,26 @@ git archive 3d465ca openvio_slam config tools/benchmark_vio.py | tar -x -C "$out
 python3 tools/benchmark_vio.py "$oldbag" "$out/shift.npz" --camera-shift-ms 1400
 python3 tools/benchmark_vio.py "$newbag" "$out/aligned.npz"
 ```
+
+## 5. Trade throughput against waiting time
+
+The worker now allows up to six pending images, skips expired predecessors after 180 ms, invalidates visual stationary evidence across integration intervals above 200 ms and avoids serializing the full trajectory without subscribers. The 500 ms IMU freshness guard still applies. Queue wait starts at the ROS callback. It excludes the network, browser and upstream processing.
+
+| Live measurement | Initial synchronized worker | Revised worker |
+|---|---:|---:|
+| Processed images in a 60 s counter interval | 569 | 763 |
+| Image queue drops in that interval | 286 | 82 |
+| Queue drop fraction | 33.45% | 9.70% |
+| Recorded odometry messages | 592 | 795 |
+| Odometry time span | 60.81 s | 63.90 s |
+| Peak position magnitude in each stationary bag | 1.57 mm | 3.13 mm |
+
+The revised interval also rejected one image for excessive lag and received 5,977 IMU callbacks over approximately 60 seconds. The first and last counters were sampled from periodic node diagnostics. Runs differed in Wi-Fi bursts and battery CPU frequency. The larger queue improved throughput at a cost. Sampled rolling P95 queue wait reached about 169 ms during the revised interval. The earlier sub-1% drop goal on mains power was missed here. This queue policy favors retaining usable image constraints. It is not a low-latency control guarantee.
+
+The revised recording contained 6,292 IMU samples, 865 images and 795 odometry messages. All three timestamp streams increased strictly. The median/P95 image receipt minus stamp was 109.14/321.83 ms. Odometry receipt minus stamp was 247.51/481.39 ms. Therefore downstream control must account for delayed poses even with aligned filter time. Of 795 odometry headers, 36 preceded the recorded image span. Within that span 757 of 759 matched an image stamp exactly. Two had no matching recorded image. Header equality checks publication consistency only. The delayed-rotation test checks actual pose time.
+
+### Remaining accuracy work
+
+- The phone page estimates host time. Browser capture metadata, display scheduling, path asymmetry and IMU sensor filtering still leave unknown physical delay. A synchronized moving reference or a rotational calibration sequence is needed to estimate it.
+- Static initialization assumes rest and still uses the existing fallback. After an outage or timestamp reset, stop the platform and reinitialize. A new origin is a discontinuity for downstream consumers.
+- Hardware motion accuracy, long-term clock drift, high CPU contention and hotspot changes need separate trials. No motor commands were sent for this experiment. Do not infer a trajectory accuracy improvement from queue metrics or endpoint drift.

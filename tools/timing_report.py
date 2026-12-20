@@ -6,16 +6,18 @@ import numpy as np
 import rosbag2_py as rb
 from rclpy.serialization import deserialize_message
 from sensor_msgs.msg import Image, Imu
+from nav_msgs.msg import Odometry
 
 
 def read_times(path):
     reader = rb.SequentialReader()
     reader.open(rb.StorageOptions(uri=path, storage_id="mcap"), rb.ConverterOptions("", ""))
-    reader.set_filter(rb.StorageFilter(topics=["/image", "/imu"]))
+    types = {"/imu": Imu, "/image": Image, "/odom": Odometry}
+    reader.set_filter(rb.StorageFilter(topics=list(types)))
     streams = defaultdict(list)
     while reader.has_next():
         topic, data, receive = reader.read_next()
-        stamp = deserialize_message(data, Imu if topic == "/imu" else Image).header.stamp
+        stamp = deserialize_message(data, types[topic]).header.stamp
         streams[topic].append((receive, stamp.sec * 10**9 + stamp.nanosec))
     return streams
 
@@ -43,6 +45,19 @@ def report(streams):
     valid = idx >= 0
     stats("latest received IMU stamp - image stamp", it[idx[valid]] - ct[valid])
     print("images inside IMU header span", np.sum((ct >= it[0]) & (ct <= it[-1])))
+
+    if streams.get("/odom"):
+        odom = np.asarray(streams["/odom"])[:, 1]
+        matched = np.isin(odom, ct)
+        in_span = (odom >= ct.min()) & (odom <= ct.max())
+        print("odom matching an image stamp", matched.sum(), "/", len(odom))
+        print("outside image span", (~in_span).sum(),
+              "unmatched inside span", (in_span & ~matched).sum())
+        if np.all(np.diff(it) > 0):
+            indices = np.searchsorted(it, odom)
+            valid = indices[(indices > 0) & (indices < len(it))]
+            print("odom with surrounding IMU stamps", len(valid))
+            stats("surrounding IMU interval", it[valid] - it[valid - 1])
 
 
 if __name__ == "__main__":

@@ -102,7 +102,7 @@ class OpenVIOSLAMNode(Node):
         self._tf_broadcaster = TransformBroadcaster(self)
 
         # Image worker with blocking queue (no busy‑wait)
-        self._img_queue = FrameQueue()
+        self._img_queue = FrameQueue(capacity=6, burst_budget_s=.18)
         self._img_worker = threading.Thread(target=self._image_worker, daemon=True)
 
         # Timers
@@ -333,6 +333,8 @@ class OpenVIOSLAMNode(Node):
         restart, steps = batch
         if restart:
             self._restart_after_gap()
+        if sum(step[2] for step in steps) > .2:
+            self._visual_flow_valid = False
         for step in steps:
             self._integrate_sample(*step)
         return True
@@ -801,7 +803,9 @@ class OpenVIOSLAMNode(Node):
         self._path.poses.append(ps)
         if len(self._path.poses) > 500:
             self._path.poses = self._path.poses[-500:]
-        self._pub_path.publish(self._path)
+        # Preserve history but avoid serializing 500 poses without a listener.
+        if self._pub_path.get_subscription_count():
+            self._pub_path.publish(self._path)
 
     def _timer_publish_map_points(self):
         if not self._initialized:
