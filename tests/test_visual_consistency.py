@@ -60,3 +60,35 @@ def test_pixel_information_matches_landmark_schur_complement():
     expected = positions.T @ projector @ positions / .5**2
     actual = h[:, 15:].reshape(len(h), 5, 6)[:, :, 3:].reshape(len(h), 15)
     np.testing.assert_allclose(actual.T @ actual / f.meas_noise, expected, atol=1e-5)
+
+
+def test_static_bias_restarts_on_constant_yaw_and_uses_elapsed_time():
+    from openvio_slam.imu.initializer import VIOInitializer
+    init = VIOInitializer(dict(static_init_duration=1., static_max_rate=.05))
+    stationary = np.array([0., 0., 9.81])
+    for _ in range(12):
+        init.add_imu_measurement([0., 0., .2], stationary, .1)
+    assert not init._static_done
+    init.add_imu_measurement([0., 0., .01], stationary, .25)
+    init.add_imu_measurement([0., 0., .03], stationary, .75)
+    for i in range(10):
+        init.add_imu_measurement([0., 0., .04], stationary, .05)
+        init.add_visual_frame(i*.05, np.eye(3), np.zeros(3))
+    f = make_filter(gyro_noise=.005, gyro_bias_walk=.001)
+    f.initialize_from(init.get_initial_state())
+    np.testing.assert_allclose(f.state.b_g, [0., 0., .025])
+    variance = .005**2 + .001**2 * (1/3 + .5)
+    np.testing.assert_allclose(f.state.P[9:12, 9:12], variance * np.eye(3))
+
+
+def test_static_bias_variance_matches_white_noise_and_bias_walk():
+    rng = np.random.default_rng(324)
+    dt, samples, age = .01, 300, .7
+    f = make_filter(gyro_noise=.005, gyro_bias_walk=.003)
+    f.initialize_from(dict(q_GI=np.array([1., 0., 0., 0.]), gyro_average_s=samples*dt,
+                           gyro_average_age_s=age))
+    # Independent draws of end bias minus noisy, time-averaged gyro at rest.
+    walk = np.cumsum(rng.normal(0., f.sigma_bg*np.sqrt(dt), (5000, samples)), axis=1)
+    end = walk[:, -1] + rng.normal(0., f.sigma_bg*np.sqrt(age), len(walk))
+    mean = (walk + rng.normal(0., f.sigma_g/np.sqrt(dt), walk.shape)).mean(axis=1)
+    np.testing.assert_allclose(np.var(end-mean), f.state.P[9, 9], rtol=.06)

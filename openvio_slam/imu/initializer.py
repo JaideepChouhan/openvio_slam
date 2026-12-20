@@ -35,6 +35,7 @@ class VIOInitializer:
 
     def __init__(self, config: dict):
         self.static_duration = config.get('static_init_duration', 2.0)
+        self.static_max_rate = config.get('static_max_rate', .05)
         self.min_parallax    = np.deg2rad(config.get('min_parallax_deg', 5.0))
         self.min_excitation  = config.get('min_imu_excitation', 0.5)
 
@@ -47,6 +48,7 @@ class VIOInitializer:
         self._static_accel_sum   = np.zeros(3)
         self._static_count       = 0
         self._static_time        = 0.0
+        self._bias_age           = 0.0
 
         self._visual_frames = []
         self._init_R        = np.eye(3)
@@ -60,16 +62,25 @@ class VIOInitializer:
         gyro  = np.asarray(gyro,  dtype=float)
         accel = np.asarray(accel, dtype=float)
 
+        if dt <= 0 or not (np.isfinite(dt) and np.isfinite(gyro).all()
+                           and np.isfinite(accel).all()):
+            return
         self._imu_buffer.append((gyro.copy(), accel.copy(), dt))
 
         if not self._static_done:
-            self._static_gyro_sum  += gyro
+            # Constant yaw can have zero variance and leave |accel| unchanged.
+            if np.linalg.norm(gyro) > self.static_max_rate:
+                self._clear_static_window()
+                return
+            self._static_gyro_sum  += gyro * dt
             self._static_accel_sum += accel
             self._static_count     += 1
             self._static_time      += dt
 
             if self._static_time >= self.static_duration:
                 self._finish_static_init()
+        else:
+            self._bias_age += dt
 
     def add_visual_frame(self, timestamp, R_visual, p_visual):
         if not self._static_done:
@@ -91,19 +102,24 @@ class VIOInitializer:
     def get_initial_state(self) -> dict:
         if not self._init_done:
             raise RuntimeError("Initialization not complete yet")
-        return self._init_state
+        return dict(self._init_state, gyro_average_s=self._static_time,
+                    gyro_average_age_s=self._bias_age)
+
+    def _clear_static_window(self):
+        self._static_gyro_sum.fill(0.)
+        self._static_accel_sum.fill(0.)
+        self._static_count = 0
+        self._static_time = 0.
+        self._imu_buffer.clear()
 
     def _finish_static_init(self):
         n = self._static_count
-        mean_gyro  = self._static_gyro_sum  / n
+        mean_gyro  = self._static_gyro_sum  / self._static_time
         mean_accel = self._static_accel_sum / n
 
         accel_mag = np.linalg.norm(mean_accel)
         if abs(accel_mag - GRAVITY_MAGNITUDE) > 0.3:
-            self._static_gyro_sum  = np.zeros(3)
-            self._static_accel_sum = np.zeros(3)
-            self._static_count     = 0
-            self._static_time      = 0.0
+            self._clear_static_window()
             return
 
         self._init_bias_g = mean_gyro.copy()

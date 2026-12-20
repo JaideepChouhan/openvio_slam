@@ -59,6 +59,18 @@ class MSCKF:
         self._pixel_scale = np.array([camera_model.fx, camera_model.fy])
         self.meas_noise = sigma_px**2
 
+    def initialize_from(self, initial):
+        """Transfer the independent static gyro calibration to a fresh filter."""
+        self.state.initialize_from(initial)
+        duration = initial.get('gyro_average_s', 0.)
+        if duration > 0:
+            # A time average of white noise has variance density² / T.
+            # Bias random walk contributes T/3 relative to its window mean,
+            # then ages until the first filter frame.
+            age = initial.get('gyro_average_age_s', 0.)
+            variance = self.sigma_g**2 / duration + self.sigma_bg**2 * (duration/3 + age)
+            self.state.P[9:12, 9:12] = np.eye(3) * variance
+
     def propagate(self, gyro: np.ndarray, accel: np.ndarray, dt: float):
         """
         Propagate state forward using one IMU measurement.

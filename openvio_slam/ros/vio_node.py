@@ -213,6 +213,7 @@ class OpenVIOSLAMNode(Node):
             },
             'init': {
                 'static_init_duration': it.get('static_init_duration', 2.0),
+                'static_max_rate': it.get('static_max_rate', .05),
                 'min_parallax_deg':     it.get('min_parallax_deg', 1.5),  # relaxed
                 'min_imu_excitation':   it.get('min_imu_excitation', 0.1),
             },
@@ -551,7 +552,7 @@ class OpenVIOSLAMNode(Node):
     def _apply_initialization(self):
         init_state = self._initializer.get_initial_state()
         with self._lock:
-            self._msckf.state.initialize_from(init_state)
+            self._msckf.initialize_from(init_state)
 
         # Align gravity before setting origin (ensures correct orientation)
         self._align_gravity_with_buffer()

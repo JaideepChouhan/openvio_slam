@@ -35,3 +35,27 @@ Use the inverse intrinsic matrix directly on rectified pixels. Keep raw-pixel co
 | Repeat, fitted and −47 ms | 0.692° → 0.717° | 8.93° → 10.78° |
 
 Rotation RMS compares consecutive VIO attitudes with [tracked bearing rotation](tools/rotation_report.py) using the first fitted mount for scoring. Each row compares matching image pairs for that setting across revisions. Section 8 of the timing report intersected pairs across settings, hence small rounding differences. The original 31.156 s event fell to 1.83° in full replay but a larger event appeared elsewhere. The coordinate error was real and insufficient to explain the jumps. Synthetic position RMSE changed from 33.685 to 33.657 mm with 180/192 individual tracks passing. All 64 software tests passed.
+
+## 2. Propagate startup gyro calibration uncertainty
+
+The estimator was averaging gyro measurements during the stationary start and assigning the mean to the nominal state. It left the bias covariance at the constructor's uncalibrated value of 0.01² (rad/s)² per axis. Integrated bias error couples to heading over time. A large cross-covariance then lets a short relative-motion constraint change the accumulated heading substantially. At the 31.156 s example the prior local Z attitude standard deviation was already 9.14°.
+
+Use the actual duration T for the gyro mean, weighting each sample by its interval. With independent white angular-rate noise density σg, gyro bias random walk σb and elapsed time L since finishing the average, initialize each bias variance as
+
+```text
+σg² / T + σb² (T / 3 + L)
+```
+
+The first term follows by integrating white noise over T and dividing the integral by T. For the difference between the final random-walk value and its own mean, an increment at time t has weight t/T. Integrating the squared weight gives T/3. Independent drift during L adds σb² L. With 3 s at rest and the configured densities this is about 0.00289 rad/s standard deviation. A seeded simulation of 5,000 noisy stationary windows checks the model against empirical variance. It does not calibrate the physical sensor's noise densities.
+
+A gyro magnitude above 0.05 rad/s now restarts the stationary window, even if a steady turn leaves the accelerometer magnitude constant. This threshold is configurable as `init.static_max_rate`. Hold the rig still through initialization. Slow motion below the threshold, temperature drift, vibration and correlated noise can bias this model. This change leaves the existing metric scale fallback in place.
+
+| Run | Rotation RMS ° per pair | Largest attitude change ° | Batches over 95% limit / applied |
+|---|---:|---:|---:|
+| First, default | 1.184 | 11.71 | 2 / 20 |
+| First, fitted and −47 ms | 0.943 | 1.08 | 0 / 18 |
+| Repeat, default | 0.708 | 10.02 | 4 / 36 |
+| Repeat, identity and −47 ms | 0.543 | 4.92 | 3 / 18 |
+| Repeat, fitted and −47 ms | 0.487 | 2.76 | 1 / 24 |
+
+In the fitted repeat, the 31.156 s event fell to 0.29°, and maximum gyro-bias deviation from startup fell from 0.01088 to 0.00375 rad/s compared to section 1. The identity and −47 ms event at 26.599 s still had NIS 105.50 against a limit of 61.66. Both default runs regressed in rotation RMS. Bias calibration cannot compensate for the current identity mount or make incompatible feature sets agree. All 66 software tests passed.
