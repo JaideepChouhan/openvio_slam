@@ -870,6 +870,8 @@ class OpenVIOSLAMNode(Node):
         self.get_logger().info(
             f"  Frames: {self._frame_id} | Avg: {avg_ms:.1f}ms | "
             f"Features: {n_feats} | MapPts: {n_map} | "
+            f"Visual batches rejected: {self._msckf.rejected_batches}/{self._msckf.visual_batches} | "
+            f"Fused tracks: {self._msckf.fused_tracks} | "
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
             f"Sync lag: {self._timeline.lag_ns / 1e6:.1f}ms | Sync rejects: {dict(self._timeline.rejected)} | "
             f"Drop: {dropped} | Queue P95: {wait_ms:.2f}ms | "

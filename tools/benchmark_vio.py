@@ -64,6 +64,12 @@ def batch_stats(tracks, covariance, variance):
 def replay(node, events, camera_shift_ns=0, trace_updates=False):
     times = {"/imu": [], "/image": []}
     states, stamps, image_ns, decisions = [], [], [], []
+    counters = dict(visual_batches=0, rejected_batches=0, fused_tracks=0)
+
+    def collect_stats(filter_):
+        for name in counters:
+            counters[name] += getattr(filter_, name, 0)
+
     def instrument(filter_):
         original = filter_._process_feature
         passed = []
@@ -84,12 +90,14 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False):
                 before_r = filter_.state.R_GI
                 before_p = filter_.state.p_GI.copy()
                 prior = filter_.state.P.copy()
+                rejected = getattr(filter_, "rejected_batches", 0)
                 update(features)
                 if not passed:
                     return
                 correction = cv2.Rodrigues(before_r.T @ filter_.state.R_GI)[0]
                 print("visual correction", dict(
                     image_ns=original_ns, **batch_stats(passed, prior, filter_.meas_noise),
+                    fused=getattr(filter_, "rejected_batches", 0) == rejected,
                     angle_deg=float(np.rad2deg(np.linalg.norm(correction))),
                     distance_m=float(np.linalg.norm(filter_.state.p_GI - before_p))))
 
@@ -125,6 +133,7 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False):
                 lags.append(timeline.lag_ns / 1e6)
                 residuals.append(timeline.cursor - ns)
                 if node._msckf is not msckf:
+                    collect_stats(msckf)
                     msckf = instrument(node._msckf)
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             node._process_frame(stamp, node._camera_model.undistort_image(gray))
@@ -153,10 +162,12 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False):
     for key in ("states", "covariance"):
         if not np.isfinite(data[key]).all():
             raise ValueError(f"Nonfinite {key}")
+    collect_stats(msckf)
     print(json.dumps(dict(blas=os.environ["OPENBLAS_NUM_THREADS"], cv=cv2.getNumThreads(),
                           input_s=(events[-1][0]-events[0][0])*1e-9, wall_s=elapsed,
                           cpu_s=seconds, samples=len(states), candidates=len(decisions),
                           accepted=int(data["decisions"][:, 1].sum()),
+                          **counters,
                           peak_m=float(np.linalg.norm(data["states"][:, :3], axis=1).max()),
                           **{k: [len(v), np.mean(v), np.percentile(v, 95)]
                              for k, v in times.items()})))

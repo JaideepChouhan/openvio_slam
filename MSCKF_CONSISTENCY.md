@@ -59,3 +59,21 @@ A gyro magnitude above 0.05 rad/s now restarts the stationary window, even if a 
 | Repeat, fitted and −47 ms | 0.487 | 2.76 | 1 / 24 |
 
 In the fitted repeat, the 31.156 s event fell to 0.29°, and maximum gyro-bias deviation from startup fell from 0.01088 to 0.00375 rad/s compared to section 1. The identity and −47 ms event at 26.599 s still had NIS 105.50 against a limit of 61.66. Both default runs regressed in rotation RMS. Bias calibration cannot compensate for the current identity mount or make incompatible feature sets agree. All 66 software tests passed.
+
+## 3. Test joint innovations before correction
+
+The largest default jumps in section 2 came from contradictory batches. The first recording had a joint NIS of 4,171 against a limit of 426. The repeat reached 230 against 58. Each track had passed its own evaluation using the same prior. Stacking tracks adds off-diagonal innovation covariance blocks `H_i P H_jᵀ`. Tracks can each be plausible in isolation while requiring incompatible changes to the shared poses.
+
+The [visual update](openvio_slam/estimator/msckf.py) now honors the configured chi-square confidence for individual and joint tests, checks landmark rank before eliminating three dimensions, and rejects a failed batch before changing state or covariance. The live diagnostics distinguish tracks fused from batches rejected. The benchmark's historical `accepted` field counts tracks passing the first test. Use `fused_tracks` for the number actually used.
+
+For a tall measurement matrix with n columns, compute QR on the augmented matrix `[H r]`. The upper n rows contain the compressed measurement and residual. The final diagonal element squared, divided by pixel variance, gives the remaining innovation energy. Those directions have no Kalman gain but still contribute to the statistical test. Use the original residual dimension for the threshold. One linear solve supplies the gain and compressed innovation statistic. A single invalid batch is skipped as a unit, which can also discard good tracks. There is no hard cap on correction size.
+
+| Run | Rotation RMS ° per pair | Largest change ° | Rejected batches / proposed | Fused tracks |
+|---|---:|---:|---:|---:|
+| First, default | 1.094 | 6.01 | 1 / 22 | 53 |
+| First, fitted and −47 ms | 0.943 | 1.08 | 0 / 18 | 50 |
+| Repeat, default | 0.564 | 3.90 | 6 / 28 | 67 |
+| Repeat, identity and −47 ms | 0.468 | 2.20 | 1 / 16 | 64 |
+| Repeat, fitted and −47 ms | 0.491 | 2.96 | 1 / 25 | 114 |
+
+The independent dense calculation matched **109/109** decisions. In the identity −47 ms run, the earlier rejection changed subsequent track selection. The 26.599 s batch no longer reached the joint gate. The 31.156 s update with fitted mounting was 0.28°. Synthetic RMSE remained 33.657 mm. Tests cover contradictory residuals, unchanged state on rejection, full versus compressed updates, QR tail energy, degrees of freedom and configurable confidence. All 70 software tests passed.

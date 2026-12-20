@@ -92,3 +92,50 @@ def test_static_bias_variance_matches_white_noise_and_bias_walk():
     end = walk[:, -1] + rng.normal(0., f.sigma_bg*np.sqrt(age), len(walk))
     mean = (walk + rng.normal(0., f.sigma_g/np.sqrt(dt), walk.shape)).mean(axis=1)
     np.testing.assert_allclose(np.var(end-mean), f.state.P[9, 9], rtol=.06)
+
+
+def test_joint_gate_rejects_incompatible_tracks_before_mutation():
+    f = make_filter()
+    h = np.zeros((2, f.state.state_dim))
+    h[:, 3] = 1000.
+    r = np.array([3., -3.])
+    # Each pixel alone is compatible with uncertainty in the same position.
+    individual = r**2 / np.diag(h @ f.state.P @ h.T + np.eye(2)*f.meas_noise)
+    assert np.max(individual) < 1.
+    prior = f.state.P.copy()
+    assert not f._visual_update(h, r)
+    np.testing.assert_array_equal(prior, f.state.P)
+    np.testing.assert_array_equal(f.state.p_GI, np.zeros(3))
+
+
+def test_gate_keeps_qr_tail_and_original_degrees_of_freedom():
+    rng = np.random.default_rng(209)
+    f = make_filter()
+    n = f.state.state_dim
+    q, _ = np.linalg.qr(rng.normal(size=(70, n+1)))
+    h = q[:, :n]
+    # The final direction is entirely outside the column space of H.
+    # A reduced-only NIS would be zero for both residuals.
+    assert not f._visual_update(h, q[:, n]*np.sqrt(f.meas_noise * 120))
+    assert f._visual_update(h, q[:, n]*np.sqrt(f.meas_noise * 65))
+
+
+def test_compressed_update_agrees_with_full_measurement_update():
+    rng = np.random.default_rng(817)
+    fast, dense = make_filter(), make_filter()
+    for filt in [fast, dense]:
+        for k in range(4):
+            filt.augment_state(k)
+    h = rng.normal(size=(120, fast.state.state_dim))
+    r = rng.normal(scale=.35, size=len(h))
+    assert fast._visual_update(h, r)
+    dense._kalman_update(h, r, dense.meas_noise * np.eye(len(r)))
+    for key in ('q_GI', 'v_GI', 'p_GI', 'b_g', 'b_a', 'P'):
+        np.testing.assert_allclose(getattr(fast.state, key), getattr(dense.state, key), atol=1e-12)
+
+
+def test_configured_confidence_changes_joint_gate():
+    h = np.zeros((1, 15))
+    r = np.array([.5])
+    assert make_filter(chi2_threshold=.95)._visual_update(h, r)
+    assert not make_filter(chi2_threshold=.50)._visual_update(h, r)

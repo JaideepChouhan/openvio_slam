@@ -13,13 +13,19 @@ This implementation adds:
     - Chi-squared outlier rejection
 """
 
+from functools import lru_cache
+
 import numpy as np
 from scipy.stats import chi2
 
 from .state import VIOState
 from ..utils.so3 import hat
-from ..utils.quaternion import quat_to_rot
 from ..map.triangulator import Triangulator
+
+
+@lru_cache(maxsize=256)
+def _nis_limit(confidence, dof):
+    return float(chi2.ppf(confidence, df=dof))
 
 
 class MSCKF:
@@ -54,6 +60,12 @@ class MSCKF:
         self._dynamics[3:6, 6:9] = np.eye(3)
 
         sigma_px = config.get('pixel_noise', 1.0)
+        self.confidence = config.get('chi2_threshold', .95)
+        if not 0 < self.confidence < 1 or not np.isfinite(sigma_px) or sigma_px <= 0:
+            raise ValueError("Need positive pixel noise and chi2_threshold in (0, 1)")
+        self.visual_batches = 0
+        self.rejected_batches = 0
+        self.fused_tracks = 0
         # Convert residuals and both Jacobians to pixels before null-space
         # elimination. Isotropic pixel noise is anisotropic in normalized space.
         self._pixel_scale = np.array([camera_model.fx, camera_model.fy])
@@ -163,14 +175,25 @@ class MSCKF:
         H_all = np.vstack(H_stack)
         r_all = np.concatenate(r_stack)
 
-        # QR decomposition for efficiency
-        if H_all.shape[0] > H_all.shape[1]:
-            Q_qr, R_qr = np.linalg.qr(H_all, mode='reduced')
-            H_all = R_qr
-            r_all = Q_qr.T @ r_all
+        self.visual_batches += 1
+        if self._visual_update(H_all, r_all):
+            self.fused_tracks += len(H_stack)
+        else:
+            self.rejected_batches += 1
 
-        R_noise = np.eye(len(r_all)) * self.meas_noise
-        self._kalman_update(H_all, r_all, R_noise)
+    def _visual_update(self, H, r):
+        """Compress for the gain while retaining full joint innovation energy."""
+        dof, n = H.shape
+        tail_nis = 0.
+        if dof > n:
+            # QR of [H r] also returns the norm of the residual orthogonal
+            # to Q[:, :n]. That component has zero gain but nonzero NIS.
+            upper = np.linalg.qr(np.column_stack((H, r)), mode='r')
+            H = upper[:n, :n]
+            r = upper[:n, n]
+            tail_nis = upper[n, n]**2 / self.meas_noise
+        noise = np.eye(len(r)) * self.meas_noise
+        return self._kalman_update(H, r, noise, gate_dof=dof, tail_nis=tail_nis)
 
     def _camera_poses(self):
         return {cam.frame_id: (i, (cam.R_GC, cam.p_GC))
@@ -193,10 +216,10 @@ class MSCKF:
 
         try:
             p3d_world = self.triangulator.triangulate_dlt(poses, obs_for_cams)
-        except Exception:
+        except np.linalg.LinAlgError:
             return None
 
-        if p3d_world is None:
+        if p3d_world is None or not np.isfinite(p3d_world).all():
             return None
 
         n_obs = len(cam_indices)
@@ -228,7 +251,10 @@ class MSCKF:
 
             H_f[2*k:2*k+2, :] = J_proj @ R_GC.T
 
-        Q_null, _ = np.linalg.qr(H_f, mode='complete')
+        Q_null, upper = np.linalg.qr(H_f, mode='complete')
+        # Eliminating three columns requires a locally observable landmark.
+        if np.linalg.matrix_rank(upper[:3]) < 3:
+            return None
         A = Q_null[:, 3:]
 
         H_tilde = A.T @ H
@@ -239,17 +265,28 @@ class MSCKF:
             np.eye(len(r_tilde)) * self.meas_noise
         gamma = r_tilde @ np.linalg.solve(S, r_tilde)
         dof   = len(r_tilde)
-        if gamma > chi2.ppf(0.95, df=max(1, dof)):
+        if not np.isfinite(gamma) or gamma > _nis_limit(self.confidence, dof):
             return None
 
         return H_tilde, r_tilde
 
-    def _kalman_update(self, H: np.ndarray, r: np.ndarray, R_noise: np.ndarray):
-        """Standard Kalman update with Joseph-form covariance update."""
+    def _kalman_update(self, H, r, R_noise, *, gate_dof=None, tail_nis=0.):
+        """Test a visual batch before changing the nominal state or covariance."""
+        if not np.isfinite(r).all() or not np.isfinite(H).all():
+            return False
         P = self.state.P
-        S = H @ P @ H.T + R_noise
-
-        K = np.linalg.solve(S.T, (P @ H.T).T).T
+        cross = P @ H.T
+        S = H @ cross + R_noise
+        if gate_dof is not None:
+            # All tracks share the same uncertain poses. Separate gates miss
+            # incompatible constraints on the same direction in state space.
+            solved = np.linalg.solve(S.T, np.column_stack((cross.T, r)))
+            nis = tail_nis + r @ solved[:, -1]
+            if not np.isfinite(nis) or nis > _nis_limit(self.confidence, gate_dof):
+                return False
+            K = solved[:, :-1].T
+        else:
+            K = np.linalg.solve(S.T, cross.T).T
 
         delta_x = K @ r
         self.state.apply_error_state(delta_x)
@@ -257,3 +294,4 @@ class MSCKF:
         n = self.state.state_dim
         I_KH = np.eye(n) - K @ H
         self.state.P = I_KH @ P @ I_KH.T + K @ R_noise @ K.T
+        return True
