@@ -275,6 +275,9 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 
 ## Estimator performance
 
+**[Computation report — why a 100 Hz IMU fell behind](COMPUTATION_REPORT.md)**
+On an i7-8650U laptop, limiting OpenBLAS to one thread brought the live estimator back to about 100 IMU callbacks per second. The report walks through the measurements, a controlled replay and the limits of the experiment. The thread limit was temporary. This stationary test was separate from the trajectory benchmarks below.
+
 | Platform | Features | Window | Frame time | ATE (10 m loop) |
 |:---:|:---:|:---:|:---:|:---:|
 | i7 Laptop 16 GB | 300 | 20 | ~25 ms | **< 5 cm** |
