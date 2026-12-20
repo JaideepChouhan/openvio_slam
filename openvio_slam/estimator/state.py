@@ -89,8 +89,11 @@ class VIOState:
         new_dim = old_dim + self.CAM_DIM
 
         J = np.zeros((self.CAM_DIM, old_dim))
-        J[0:3, 0:3] = np.eye(3)
-        J[3:6, 0:3] = -hat(R_GI @ p_IC)
+        # apply_error_state right-multiplies both orientations. The IMU
+        # error is local to I, the clone error is local to C, and position
+        # is additive in G. Differentiate R_GI Exp(dtheta_I) before R_IC.
+        J[0:3, 0:3] = R_IC.T
+        J[3:6, 0:3] = -R_GI @ hat(p_IC)
         J[3:6, 3:6] = np.eye(3)
 
         P_old = self.P

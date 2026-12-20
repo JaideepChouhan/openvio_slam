@@ -123,3 +123,36 @@ def test_translating_camera_accepts_feature_and_corrects_velocity():
     before = abs(f.state.v_GI[1])
     f.update_with_features([track])
     assert abs(f.state.v_GI[1]) < before
+
+
+def test_camera_clone_covariance_matches_right_error_finite_differences():
+    from openvio_slam.utils.so3 import exp_map, log_map
+    from openvio_slam.utils.quaternion import rot_to_quat
+
+    state = VIOState()
+    state.q_GI = rot_to_quat(exp_map(np.array([.34, -.13, .77])))
+    state.p_GI = np.array([.62, -.23, .4])
+    mount = exp_map(np.array([2.1, -.11, 2.23]))
+    arm = np.array([.1, -.018, .05])
+    state.augment_with_camera(0, mount, arm)
+    # Use a dense covariance to test the cross blocks with earlier clones.
+    rng = np.random.default_rng(471)
+    factor = rng.normal(size=(state.state_dim, state.state_dim))
+    prior = state.P = factor @ factor.T
+    state.augment_with_camera(1, mount, arm)
+    nominal = state.camera_window[-1]
+
+    def cloned_error(delta):
+        perturbed = VIOState()
+        perturbed.q_GI = state.q_GI.copy()
+        perturbed.p_GI = state.p_GI.copy()
+        perturbed.apply_error_state(delta[:15])
+        perturbed.augment_with_camera(1, mount, arm)
+        cam = perturbed.camera_window[-1]
+        return np.r_[log_map(nominal.R_GC.T @ cam.R_GC), cam.p_GC - nominal.p_GC]
+
+    eps = 1e-5
+    jac = np.column_stack([(cloned_error(d) - cloned_error(-d)) / (2*eps)
+                           for d in eps * np.eye(len(prior))])
+    transform = np.vstack([np.eye(len(prior)), jac])
+    np.testing.assert_allclose(state.P, transform @ prior @ transform.T, atol=1e-8, rtol=0)

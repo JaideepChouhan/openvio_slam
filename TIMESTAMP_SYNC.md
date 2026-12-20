@@ -196,3 +196,52 @@ for bag in "$FIRST" "$REPEAT"; do
   python3 tools/rotation_report.py "$bag" /tmp/turn_fit.json "$out"/*.npz
 done
 ```
+
+## 8. Correct the camera covariance during state augmentation
+
+[Section 7](#7-apply-the-correction-once-and-replay-the-filter) reports commit ff1a86c. Those experiments exposed a separate error in [camera state augmentation](openvio_slam/estimator/state.py). The nominal rotation is `R_GC = R_GI R_IC`, with R_IC mapping camera coordinates into the IMU frame. Both the IMU and camera store a local rotation error applied on the right. The old covariance calculation passed the IMU rotation error directly to the camera and used a world-frame lever-arm derivative.
+
+For a small IMU error δ, differentiate `R_GI Exp(δ) R_IC` and `p_GI + R_GI Exp(δ) p_IC`. Moving the rotation error to the right of R_IC expresses it in camera axes. The resulting blocks of the augmentation Jacobian are
+
+```text
+dθ_C / dθ_I = R_ICᵀ
+dp_GC / dθ_I = −R_GI [p_IC]×
+dp_GC / dp_GI = I
+```
+
+A [central finite-difference test](tests/test_msckf_propagation.py) perturbs the nominal pose through the filter's own error injection and compares the entire augmented covariance, including cross terms with an earlier camera. Before the change, 288 of 729 entries differed at absolute tolerance 1e−8. The corrected derivative passed. The software suite passed 62 tests, excluding the serial hardware script.
+
+The original +1400 ms stationary baseline replay reproduced every nominal state, image time and feature decision exactly. The IMU covariance block was identical. The full covariance equality check failed as expected because the camera blocks changed, with a maximum absolute change of 0.005012. A stationary bag with zero accepted visual features cannot validate those cross terms by position drift alone.
+
+### Replays with the corrected Jacobian
+
+Repeat the section 7 commands on this revision. The same 827 and 832 image intervals remain available for comparison.
+
+| Recording | R_IC in filter | Shift ms | RMS ° per pair | Median ° per pair | Accepted features | Peak position magnitude m |
+|---|---|---:|---:|---:|---:|---:|
+| First | Identity | 0 | 1.100 | 0.560 | 53 | 3.280 |
+| First | Identity | −47 | 0.942 | 0.292 | 47 | 4.186 |
+| First | Fitted | 0 | 1.241 | 0.564 | 61 | 3.559 |
+| First | Fitted | −47 | 1.004 | 0.296 | 72 | 2.556 |
+| Repeat | Identity | 0 | 0.653 | 0.285 | 79 | 1.236 |
+| Repeat | Identity | −47 | 0.665 | 0.148 | 122 | 1.516 |
+| Repeat | Fitted | 0 | 0.869 | 0.302 | 181 | 1.188 |
+| Repeat | Fitted | −47 | 0.693 | 0.144 | 125 | 1.096 |
+
+All eight final covariance matrices were symmetric and positive semidefinite to 1e−12 tolerance. The corrected Jacobian follows the filter's error convention, but some angular scores got worse. With identity mounting on the repeat, shifting the camera time reduced median angular disagreement by 48%, while RMS increased slightly. With fitted mounting on the same repeat, the shift reduced RMS by 20% relative to zero shift with that mounting. Both shifted RMS values were worse than the identity zero-shift run. More accepted tracks alone are a poor guide to accuracy.
+
+For reference, the first fit produced the following approximate R_IC, rounded for display. The replays used the full precision JSON. The repeat provided only a partial independent check of orientation because it was dominated by a single axis.
+
+```text
+ 0.088233   0.037599   0.995390
+-0.031983  -0.998665   0.040557
+ 0.995586  -0.035414  -0.086913
+```
+
+### Where the large discrepancies enter
+
+The repeat contains a useful counterexample. In the 73.4 ms interval ending 31.156 s after the first IMU stamp, the integrated gyro magnitude was 1.54° and tracked rays gave 1.58°. With the fitted mount and −47 ms, the two published orientations differed by 7.43°. Instrumenting the visual Kalman update isolated a correction of **8.93° and 0.164 m** within that frame. The previous and current estimates include different information, so a correction can also compensate accumulated errors. These values alone cannot distinguish a valid delayed correction from inconsistent visual constraints.
+
+To inspect a repeat, append `--trace-updates` to a section 7 benchmark command. Look for raw image stamp 1797772897078201660 in the local repeat. With the identity mount and −47 ms, another 6.57° correction occurred at 1797772892521801513. The diagnostic measures the state immediately before and after each visual update and adds replay overhead. Both instrumented trials reproduced the original state and covariance traces.
+
+**Deployment decision.** Keep the time offset opt-in and the experimental mounting matrix out of the shared configuration. The timing measurement is repeatable on this setup, while end-to-end rotation and position results are mixed. Next, inspect the feature geometry, innovation and covariance at these frames, calibrate the full rigid transform consistently with TF, and replace the scale fallback. Validate translation and long-term drift against an independent measured path before relying on metric SLAM.

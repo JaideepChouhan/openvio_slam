@@ -51,7 +51,7 @@ def load(node, path, warmup_ms=0):
     return events
 
 
-def replay(node, events, camera_shift_ns=0):
+def replay(node, events, camera_shift_ns=0, trace_updates=False):
     times = {"/imu": [], "/image": []}
     states, stamps, image_ns, decisions = [], [], [], []
     def instrument(filter_):
@@ -63,6 +63,20 @@ def replay(node, events, camera_shift_ns=0):
             return result
 
         filter_._process_feature = observe
+        if trace_updates:
+            update = filter_._kalman_update
+
+            def observe_update(h, residual, noise):
+                before_r = filter_.state.R_GI
+                before_p = filter_.state.p_GI.copy()
+                update(h, residual, noise)
+                correction = cv2.Rodrigues(before_r.T @ filter_.state.R_GI)[0]
+                print("visual correction", dict(
+                    image_ns=original_ns, rows=len(residual),
+                    angle_deg=float(np.rad2deg(np.linalg.norm(correction))),
+                    distance_m=float(np.linalg.norm(filter_.state.p_GI - before_p))))
+
+            filter_._kalman_update = observe_update
         return filter_
 
     msckf = instrument(node._msckf)
@@ -142,6 +156,8 @@ def main():
     parser.add_argument("--warmup-ms", type=int, default=0,
                         help="Skip early images for identical IMU coverage across offset trials")
     parser.add_argument("--extrinsic-yaml", type=Path, help="Use a different camera mount in replay")
+    parser.add_argument("--trace-updates", action="store_true",
+                        help="Log each visual Kalman correction. Adds overhead to replay.")
     parser.add_argument("--cv", type=int, default=1)
     args = parser.parse_args()
     cv2.setNumThreads(args.cv)
@@ -152,7 +168,8 @@ def main():
     rclpy.init(args=ros_args)
     node = OpenVIOSLAMNode()
     try:
-        data = replay(node, load(node, args.bag, args.warmup_ms), round(args.camera_shift_ms * 1e6))
+        data = replay(node, load(node, args.bag, args.warmup_ms),
+                      round(args.camera_shift_ms * 1e6), args.trace_updates)
         np.savez(args.output, **data)
         if args.reference:
             with np.load(args.reference) as ref:
