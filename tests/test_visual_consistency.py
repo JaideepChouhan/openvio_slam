@@ -139,3 +139,64 @@ def test_configured_confidence_changes_joint_gate():
     r = np.array([.5])
     assert make_filter(chi2_threshold=.95)._visual_update(h, r)
     assert not make_filter(chi2_threshold=.50)._visual_update(h, r)
+
+
+def test_injection_transports_full_posterior_to_new_tangent_spaces():
+    from openvio_slam.utils.so3 import log_map, exp_map
+    f = make_filter()
+    s = f.state
+    for k in range(3):
+        f.augment_state(k)
+    rng = np.random.default_rng(231)
+    a = rng.normal(size=(s.state_dim, s.state_dim))
+    posterior = a @ a.T
+    delta = rng.normal(scale=.12, size=s.state_dim)
+    transform = np.eye(s.state_dim)
+    eps = 1e-5
+    for offset in (0, 15, 21, 27):
+        sl = slice(offset, offset+3)
+        d = delta[sl]
+
+        def reset(e):
+            return log_map(exp_map(d).T @ exp_map(d+e))
+
+        transform[sl, sl] = np.column_stack(
+            [(reset(e)-reset(-e))/(2*eps) for e in eps*np.eye(3)])
+    expected = transform @ posterior @ transform.T
+    s.inject_correction(delta, posterior)
+    np.testing.assert_allclose(s.P, expected, atol=1e-8, rtol=0.)
+    assert np.linalg.eigvalsh(s.P).min() > -1e-10
+
+
+def test_discrete_imu_step_against_all_fifteen_numerical_derivatives():
+    from copy import deepcopy
+    from openvio_slam.utils.so3 import log_map
+    from openvio_slam.utils.quaternion import quat_exp
+    f = make_filter()
+    f.state.q_GI = quat_exp(np.array([.31, -.11, .54]))
+    f.state.v_GI = np.array([.2, .4, .3])
+    args = (np.array([.8, -.9, 1.2]), np.array([1., .2, 9.1]), .032)
+    ref = deepcopy(f)
+    ref.propagate(*args)
+    a = ref.state
+
+    def error(delta):
+        test = deepcopy(f)
+        test.state.apply_error_state(delta)
+        test.propagate(*args)
+        b = test.state
+        return np.r_[log_map(a.R_GI.T @ b.R_GI), b.p_GI-a.p_GI, b.v_GI-a.v_GI,
+                     b.b_g-a.b_g, b.b_a-a.b_a]
+
+    eps = 1e-5
+    numeric = np.column_stack([(error(d)-error(-d))/(2*eps) for d in eps*np.eye(15)])
+    np.testing.assert_allclose(ref._transition, numeric, atol=2e-9, rtol=0.)
+
+
+def test_integrated_acceleration_noise_position_velocity_cross_block():
+    f = make_filter(accel_noise=.1)
+    f.state.P.fill(0.)
+    dt = .02
+    f.propagate(np.zeros(3), np.array([0., 0., 9.81]), dt)
+    expected = np.kron(np.array([[dt**3/3, dt**2/2], [dt**2/2, dt]]), np.eye(3)*.1**2)
+    np.testing.assert_allclose(f.state.P[3:9, 3:9], expected, atol=1e-12)

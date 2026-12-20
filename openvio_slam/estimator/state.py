@@ -12,7 +12,7 @@ import numpy as np
 from dataclasses import dataclass
 from typing import List
 from ..utils.quaternion import apply_rotation_errors, quat_to_rot, quat_normalize, quat_multiply, quat_exp
-from ..utils.so3 import hat
+from ..utils.so3 import hat, right_jacobian
 
 
 @dataclass
@@ -132,6 +132,18 @@ class VIOState:
         for cam, q, dp in zip(self.camera_window, rotations, errors[:, 3:]):
             cam.q_GC = q
             cam.p_GC = cam.p_GC + dp
+
+    def inject_correction(self, delta, posterior):
+        """Recenter right errors on the corrected IMU and camera attitudes."""
+        self.apply_error_state(delta)
+        # d Log(Exp(-delta) Exp(delta+e)) / de at e=0 is J_r(delta).
+        # Transform both sides, including all cross-covariances, in blocks.
+        for start in (0, *range(self.IMU_DIM, self.state_dim, self.CAM_DIM)):
+            sl = slice(start, start + 3)
+            reset = right_jacobian(delta[sl])
+            posterior[sl, :] = reset @ posterior[sl, :]
+            posterior[:, sl] = posterior[:, sl] @ reset.T
+        self.P = posterior
 
     def symmetrize_covariance(self):
         """Force P to be symmetric. Call every ~10 frames."""

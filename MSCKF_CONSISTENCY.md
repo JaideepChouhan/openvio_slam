@@ -77,3 +77,25 @@ For a tall measurement matrix with n columns, compute QR on the augmented matrix
 | Repeat, fitted and −47 ms | 0.491 | 2.96 | 1 / 25 | 114 |
 
 The independent dense calculation matched **109/109** decisions. In the identity −47 ms run, the earlier rejection changed subsequent track selection. The 26.599 s batch no longer reached the joint gate. The 31.156 s update with fitted mounting was 0.28°. Synthetic RMSE remained 33.657 mm. Tests cover contradictory residuals, unchanged state on rejection, full versus compressed updates, QR tail energy, degrees of freedom and configurable confidence. All 70 software tests passed.
+
+## 4. Use consistent right errors during propagation and reset
+
+The covariance described perturbations around the old nominal rotations after the filter had already injected a correction. For a right error, after applying d the new local error is `Log(Exp(−d) Exp(d + e))`. Its derivative with respect to e at zero is the SO(3) right Jacobian Jᵣ(d). Apply this block on both sides of the Joseph posterior, for the IMU and every camera clone, including cross-covariances. This applies to the visual, zero-velocity and optional planar correction paths. Position, velocity and bias errors remain additive.
+
+The old transition used a first-order approximation even though the nominal state used an exponential rotation and a quadratic position step. Differentiate that discrete step directly. For angular increment u, the local orientation block is `Exp(u)ᵀ` and the gyro-bias block is `−dt Jᵣ(u)`. The position derivatives for attitude and accelerometer bias are half a timestep times the corresponding velocity derivatives. Integrated white acceleration noise contributes variance `σa² dt³ / 3` in position and cross-covariance `σa² dt² / 2` between position and velocity. The remaining driving noise still uses first-order discretization.
+
+Numerical central differences check all 15 transition columns and full posterior transport with three camera clones and dense cross-covariances. Other tests compare the specialized velocity update with a dense Joseph update, and check the acceleration noise blocks. All 73 software tests passed.
+
+### Cumulative results against 3524089
+
+| Run | Pairs | RMS ° before → after | P95 ° before → after | Largest visual change ° before → after | Peak position m before → after | Tracks fused after |
+|---|---:|---:|---:|---:|---:|---:|
+| First, default | 828 | 1.100 → 1.094 | 2.207 → 2.202 | 2.31 → 6.14 | 3.280 → 3.244 | 52 |
+| First, fitted and −47 ms | 827 | 1.004 → 0.938 | 2.031 → 1.997 | 3.88 → 1.09 | 2.556 → 2.575 | 50 |
+| Repeat, default | 833 | 0.653 → 0.576 | 1.279 → 1.229 | 8.71 → 5.92 | 1.236 → 1.122 | 19 |
+| Repeat, identity and −47 ms | 834 | 0.664 → 0.469 | 1.270 → 1.196 | 6.57 → 2.19 | 1.516 → 1.228 | 64 |
+| Repeat, fitted and −47 ms | 834 | 0.692 → 0.489 | 1.370 → 1.263 | 8.93 → 2.78 | 1.096 → 1.407 | 114 |
+
+All 95 batch decisions matched dense NIS calculations. The final covariance matrices were symmetric and positive semidefinite within 1e−11. The fitted repeat's original 31.156 s correction was 0.27° and 0.040 m. The repeat with default settings fused only 19 tracks after three batch rejections. On the first run, the largest default visual correction and the largest fitted position correction both increased. These results justify keeping the fitted mounting and timing opt-in. Rotation agreement tests share imagery with the estimator. No independent pose reference is available to measure trajectory accuracy or validate state error against the reported covariance on hardware.
+
+The original baseline with its historical +1400 ms offline alignment changed from 2.285 to 2.229 mm peak position magnitude (950 → 948 initialized states). The router stationary control changed from 12.08 to 15.76 mm (1,601 → 1,563 states). The stationary rate check changes the startup boundary. Neither control fused a visual track. The deterministic 12 s synthetic check changed from 33.685 to 34.008 mm position RMSE. These mixed translation results remain a limitation.

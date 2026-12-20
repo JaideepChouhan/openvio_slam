@@ -8,7 +8,7 @@ Key papers:
     for Vision-aided Inertial Navigation", ICRA 2007.
 
 This implementation adds:
-    - First-order covariance propagation
+    - Right-error propagation and covariance reset after corrections
     - Ground-robot constraints (ZUPT + planar)
     - Chi-squared outlier rejection
 """
@@ -19,7 +19,8 @@ import numpy as np
 from scipy.stats import chi2
 
 from .state import VIOState
-from ..utils.so3 import hat
+from ..utils.so3 import exp_map, hat, right_jacobian
+from ..utils.quaternion import rot_to_quat
 from ..map.triangulator import Triangulator
 
 
@@ -54,10 +55,8 @@ class MSCKF:
         # G Q G.T is constant for the current per-sensor scalar noise model.
         self._noise_rate = np.diag(np.repeat(
             [self.sigma_g**2, 0., self.sigma_a**2, self.sigma_bg**2, self.sigma_ba**2], 3))
-        self._identity = np.eye(self.state.IMU_DIM)
-        self._dynamics = np.zeros_like(self._identity)
-        self._dynamics[0:3, 9:12] = -np.eye(3)
-        self._dynamics[3:6, 6:9] = np.eye(3)
+        self._transition = np.eye(self.state.IMU_DIM)
+        self._eye3 = np.eye(3)
 
         sigma_px = config.get('pixel_noise', 1.0)
         self.confidence = config.get('chi2_threshold', .95)
@@ -88,9 +87,6 @@ class MSCKF:
         Propagate state forward using one IMU measurement.
         Called at IMU rate (~200 Hz).
         """
-        from ..utils.so3 import exp_map
-        from ..utils.quaternion import rot_to_quat
-
         s = self.state
         R = s.R_GI
         v = s.v_GI
@@ -101,20 +97,33 @@ class MSCKF:
         a_hat = accel - s.b_a
 
         # Nominal state propagation
-        R_new = R @ exp_map(omega * dt)
-        v_new = v + (R @ a_hat + g) * dt
-        p_new = p + v * dt + 0.5 * (R @ a_hat + g) * dt**2
+        increment = exp_map(omega * dt)
+        R_new = R @ increment
+        acceleration = R @ a_hat + g
+        v_new = v + acceleration * dt
+        p_new = p + v * dt + 0.5 * acceleration * dt**2
 
         s.q_GI = rot_to_quat(R_new)
         s.v_GI = v_new
         s.p_GI = p_new
 
-        # Error-state covariance propagation (linearized)
-        F_c = self._dynamics
-        F_c[0:3, 0:3] = -hat(omega)
-        F_c[6:9, 0:3] = -R @ hat(a_hat)
-        F_c[6:9, 12:15] = -R
-        self._propagate_covariance(self._identity + F_c * dt, self._noise_rate * dt)
+        # Differentiate this discrete step, using the start-of-step attitude
+        # for acceleration and a local (right) rotation perturbation.
+        phi = self._transition
+        phi[:3, :3] = increment.T
+        phi[:3, 9:12] = -dt * right_jacobian(omega * dt)
+        phi[6:9, :3] = -dt * (R @ hat(a_hat))
+        phi[6:9, 12:15] = -dt * R
+        phi[3:6, :3] = .5 * dt * phi[6:9, :3]
+        phi[3:6, 6:9] = dt * self._eye3
+        phi[3:6, 12:15] = .5 * dt * phi[6:9, 12:15]
+
+        # Integrate white acceleration noise into both position and velocity.
+        # Gyro and bias driving noise retain first-order discretization.
+        noise = self._noise_rate * dt
+        noise[3:6, 3:6] = (self.sigma_a**2 * dt**3 / 3) * self._eye3
+        noise[3:6, 6:9] = noise[6:9, 3:6] = (.5 * self.sigma_a**2 * dt**2) * self._eye3
+        self._propagate_covariance(phi, noise)
 
     def _propagate_covariance(self, transition, noise):
         """The camera clones have identity dynamics and no process noise."""
@@ -131,10 +140,11 @@ class MSCKF:
         variance = sigma ** 2
         S = P[6:9, 6:9] + variance * np.eye(3)
         K = np.linalg.solve(S.T, P[:, 6:9].T).T
-        self.state.apply_error_state(K @ (-self.state.v_GI))
+        delta = K @ (-self.state.v_GI)
         # B = (I - KH) P. Keep both Joseph factors and the noise term.
         B = P - K @ P[6:9, :]
-        self.state.P = B - B[:, 6:9] @ K.T + (variance * K) @ K.T
+        posterior = B - B[:, 6:9] @ K.T + (variance * K) @ K.T
+        self.state.inject_correction(delta, posterior)
 
     def augment_state(self, frame_id: int):
         """Add current IMU state as a new camera state. Called at camera rate."""
@@ -289,9 +299,8 @@ class MSCKF:
             K = np.linalg.solve(S.T, cross.T).T
 
         delta_x = K @ r
-        self.state.apply_error_state(delta_x)
-
         n = self.state.state_dim
         I_KH = np.eye(n) - K @ H
-        self.state.P = I_KH @ P @ I_KH.T + K @ R_noise @ K.T
+        posterior = I_KH @ P @ I_KH.T + K @ R_noise @ K.T
+        self.state.inject_correction(delta_x, posterior)
         return True
