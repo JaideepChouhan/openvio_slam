@@ -244,6 +244,7 @@ class IMUPublisherNode(Node):
         not the loss of a full packet window.
         """
         received_ns = self.get_clock().now().nanoseconds
+        monotonic_ns = time.monotonic_ns()
         packets = []
         while len(self._rx_buf) >= PKT_LEN:
 
@@ -286,7 +287,7 @@ class IMUPublisherNode(Node):
             del self._rx_buf[:PKT_LEN]
 
         if packets:
-            stamps = self._sample_clock.map_batch([t for t, _ in packets], received_ns)
+            stamps = self._sample_clock.map_batch([t for t, _ in packets], received_ns, monotonic_ns)
             for (_, result), stamp in zip(packets, stamps):
                 if stamp is not None:
                     self._publish_imu_msg(stamp, **result)

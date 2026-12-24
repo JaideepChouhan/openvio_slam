@@ -12,11 +12,25 @@ class SampleClock:
         self.anchors = deque(maxlen=100)
         self.rejected = 0
         self.resets = 0
+        self.wall_minus_monotonic = None
+        self.clock_steps = 0
 
-    def map_batch(self, ticks, received_ns):
+    def map_batch(self, ticks, received_ns, monotonic_ns=None):
         """Return stamps or None for duplicates. Anchor only the newest packet."""
         if not ticks:
             return []
+        if monotonic_ns is not None:
+            phase = received_ns - monotonic_ns
+            if self.wall_minus_monotonic is not None:
+                jump = phase - self.wall_minus_monotonic
+                if abs(jump) > 50_000_000:
+                    # A host clock correction changes the epoch of every old
+                    # anchor. USB stalls advance both clocks and do not do this.
+                    self.anchors.clear()
+                    if self.offset is not None:
+                        self.offset += jump
+                    self.clock_steps += 1
+            self.wall_minus_monotonic = phase
         elapsed = []
         for tick in ticks:
             if self.last_tick is not None:

@@ -338,6 +338,10 @@ class WebControllerNode(Node):
     # ── ROS callbacks ─────────────────────────────────────────────────────────
 
     def _cb_image(self, msg: Image):
+        # Decoding for VIO is independent of the optional browser preview.
+        with self._ws_lock:
+            if not self._ws_clients:
+                return
         now = time.time()
         if now - self._last_cam_time < self._cam_interval:
             return

@@ -319,7 +319,7 @@
     <div class="pulse-dot" id="dot-live"></div>
     <div class="sys-ident">
       <div class="sys-name">OpenVIO Bridge</div>
-      <div class="sys-sub">CAMERA ONLY · v7 (robust-rotate)</div>
+      <div class="sys-sub">CAMERA ONLY · v8 (live FPS)</div>
     </div>
     <span id="clock">--:--:--</span>
   </div>
@@ -367,6 +367,8 @@
         <option value="10">10</option>
         <option value="15" selected>15</option>
         <option value="20">20</option>
+        <option value="24">24</option>
+        <option value="30">30</option>
       </select>
     </div>
     <div class="btn-row">
@@ -418,7 +420,7 @@ let camFpsAccum = 0, camFpsDisplay = 0;
 let lastPublishMs = 0;
 const relay = location.protocol === 'https:' && location.port === '8443';
 let clockSocket, clockTimer, clockOffset, clockUpdated = -Infinity;
-let videoTime, videoCallback, previousTime = -Infinity;
+let videoCallback, previousTime = -Infinity;
 
 function synchronize() {
   // One outstanding probe. Midpoint offset uses the least delayed recent RTT.
@@ -446,6 +448,11 @@ function synchronize() {
     const offset = host - (sent + end) / 2;
     sent = undefined;
     if (rtt > 150) return;
+    // Discard the old low-RTT estimate promptly if the host clock steps.
+    if (rtt < 50 && samples.length && Math.abs(offset - clockOffset) > 50) {
+      samples.length = 0;
+      log('Host clock changed. Synchronizing again.', 'warn');
+    }
     samples.push({rtt, offset, end});
     while (end - samples[0].end > 15000) samples.shift();
     const best = samples.reduce((a, b) => a.rtt < b.rtt ? a : b);
@@ -459,12 +466,6 @@ function synchronize() {
     clearInterval(clockTimer);
     clockTimer = setTimeout(synchronize, 1500);
   };
-}
-
-function trackFrame(now, metadata) {
-  // Presentation is a proxy when the browser omits hardware capture time.
-  videoTime = metadata.captureTime ?? metadata.presentationTime ?? now;
-  videoCallback = video.requestVideoFrameCallback(trackFrame);
 }
 
 const $ = id => document.getElementById(id);
@@ -562,6 +563,7 @@ async function startCamera() {
         width:       { ideal: 640, min: 320 },
         height:      { ideal: 480, min: 240 },
         aspectRatio: { ideal: 4 / 3 },
+        frameRate:   { ideal: 30 },
         facingMode:  { ideal: 'environment' },
       },
       audio: false,
@@ -597,7 +599,12 @@ async function startCamera() {
 function startCameraLoop(fps) {
   clearInterval(frameTimer);
   clearInterval(fpsTimer);
-  const interval = Math.round(1000 / fps);
+  if (videoCallback != null) video.cancelVideoFrameCallback(videoCallback);
+  const interval = 1000 / fps;
+  let next = -Infinity;
+  let offered = 0;
+  let congested = 0;
+  camFpsAccum = 0;
 
   const vw = video.videoWidth;
   const vh = video.videoHeight;
@@ -610,15 +617,19 @@ function startCameraLoop(fps) {
 
   log(`Camera: ${vw}×${vh}, Canvas: ${canvas.width}×${canvas.height}, rotate ${rotDeg}°`, 'info');
 
-  frameTimer = setInterval(() => {
-    if (!imgTopic || !isLandscape) return;
+  function publishFrame(tick, metadata = {}) {
+    if (!imgTopic || !isLandscape || video.readyState < 2) return;
+    offered++;
+    // Pick a fresh frame at the requested rate. Keep the fractional phase
+    // across callbacks, without trying to send a burst after a pause.
+    const frameTime = metadata.captureTime ?? metadata.presentationTime ?? tick;
+    if (frameTime + 2 < next) return;
+    next = frameTime - next >= interval ? frameTime + interval : next + interval;
 
     const ws = ros && ros.socket;
-    if (ws && ws.bufferedAmount > 64 * 1024) return;
+    if (ws && ws.bufferedAmount > 64 * 1024) { congested++; return; }
 
-    const tick = performance.now();
     if (relay && tick - clockUpdated > 10000) return;
-    const frameTime = videoTime ?? tick;
     const stampMs = relay ? frameTime + clockOffset : Date.now();
     if (stampMs <= previousTime || tick - frameTime > 500) return;
     previousTime = stampMs;
@@ -628,8 +639,9 @@ function startCameraLoop(fps) {
       // Portrait source rotated 90° to fill landscape target.
       // Scale so the rotated image just fits inside TARGET_W × TARGET_H.
       const scale = Math.min(TARGET_W / vh, TARGET_H / vw);
-      const drawW = vh * scale;   // after rotation this is horizontal extent
-      const drawH = vw * scale;   // after rotation this is vertical extent
+      // drawImage takes the unrotated source dimensions.
+      const drawW = vw * scale;
+      const drawH = vh * scale;
       ctx2d.save();
       ctx2d.translate(TARGET_W / 2, TARGET_H / 2);
       ctx2d.rotate(rotDeg * Math.PI / 180);
@@ -665,13 +677,27 @@ function startCameraLoop(fps) {
 
     camFpsAccum++;
     lastPublishMs = now;
-  }, interval);
+  }
+
+  if (video.requestVideoFrameCallback) {
+    function onVideoFrame(now, metadata) {
+      videoCallback = video.requestVideoFrameCallback(onVideoFrame);
+      publishFrame(now, metadata);
+    }
+    videoCallback = video.requestVideoFrameCallback(onVideoFrame);
+  } else {
+    frameTimer = setInterval(() => publishFrame(performance.now()), interval);
+  }
 
   fpsTimer = setInterval(() => {
     camFpsDisplay = camFpsAccum;
     camFpsAccum   = 0;
     $('cam-fps-tag').textContent = `${camFpsDisplay} fps`;
 
+    if (congested || (offered && offered < fps - 3)) {
+      log('Source ' + offered + '/s, sent ' + camFpsDisplay + ', network skips ' + congested, 'warn');
+    }
+    offered = congested = 0;
     if (!imgTopic) return;
 
     const sinceLast = Date.now() - lastPublishMs;
@@ -703,7 +729,7 @@ function connectROS(ip, port, fps) {
     });
     log(`Publishing → ${TOPIC_COMPRESSED}  (frame_id='${FRAME_ID}')`, 'ok');
 
-    startCameraLoop(fps);
+    startCameraLoop(Number($('fps-sel').value));
 
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     _reconnectAttempts = 0;
@@ -743,7 +769,7 @@ function stopAll() {
   clearInterval(clockTimer);
   if (clockSocket) { clockSocket.onclose = null; clockSocket.close(); clockSocket = null; }
   if (videoCallback != null) video.cancelVideoFrameCallback(videoCallback);
-  videoTime = undefined;
+  videoCallback = undefined;
   previousTime = clockUpdated = -Infinity;
   if (frameTimer)     { clearInterval(frameTimer);    frameTimer = null; }
   if (fpsTimer)       { clearInterval(fpsTimer);      fpsTimer   = null; }
@@ -784,9 +810,16 @@ $('btn-connect').addEventListener('click', async () => {
   log(`Publishing at ${fps} Hz`, 'info');
   if (relay) {
     synchronize();
-    if (video.requestVideoFrameCallback) videoCallback = video.requestVideoFrameCallback(trackFrame);
   }
   connectROS(ip, port, fps);
+});
+
+$('fps-sel').addEventListener('change', () => {
+  if (imgTopic && camStream) {
+    const rate = Number($('fps-sel').value);
+    log('Changing publish limit to ' + rate + ' fps', 'ok');
+    startCameraLoop(rate);
+  }
 });
 
 $('btn-stop').addEventListener('click', () => {
@@ -808,7 +841,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-log('OpenVIO Camera Bridge v7 loaded (robust-rotate).', 'ok');
+log('OpenVIO Camera Bridge v8 loaded (live FPS).', 'ok');
 log(`Will publish → ${TOPIC_COMPRESSED}`, 'info');
 log(`Frames will be stamped frame_id='${FRAME_ID}'`, 'info');
 log(`Target canvas: ${TARGET_W}×${TARGET_H}, rotation (if portrait): ${ROTATE_DEG}°`, 'info');

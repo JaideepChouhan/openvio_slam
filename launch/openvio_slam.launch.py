@@ -145,8 +145,6 @@ def generate_launch_description():
             'frame_id':       LaunchConfiguration('imu_frame'),
             'gyro_noise':     0.005,
             'accel_noise':    0.085,
-            'camera_time_offset_ms': ParameterValue(
-                LaunchConfiguration('camera_time_offset_ms'), value_type=float),
             'port_retry_sec': 3.0,
             'accel_scale':    0.9405,
         }],
@@ -200,6 +198,8 @@ def generate_launch_description():
         parameters=[{
             'window_size':    20,
             'n_features':     500,
+            'camera_time_offset_ms': ParameterValue(
+                LaunchConfiguration('camera_time_offset_ms'), value_type=float),
             'gyro_noise':     0.005,
             'accel_noise':    0.085,
             'slam_yaml':      PathJoinSubstitution(

@@ -92,3 +92,24 @@ def test_camera_time_correction_preserves_source_and_crosses_seconds():
     assert (raw.sec, raw.nanosec) == (1797772900, 12_345_678)
     assert camera_stamp(shifted, 47_000_000) == raw
     assert camera_stamp(raw, 0) == raw
+
+
+def test_clock_step_is_distinct_from_usb_delay():
+    c = SampleClock(115200, 43)
+    start = c.map_batch([100], 10**12, 0)[0]
+    # A queued packet 15 ms late still has a 10 ms sample interval.
+    assert c.map_batch([110], 10**12+25_000_000, 25_000_000) == [start+10_000_000]
+    assert c.clock_steps == 0
+    # NTP advanced wall time by 420 ms while both packets were in flight.
+    assert c.map_batch([120, 130], 10**12+450_000_000, 30_000_000) == [
+        start+440_000_000, start+450_000_000]
+    assert c.clock_steps == 1
+
+
+def test_backward_clock_step_never_emits_a_duplicate():
+    c = SampleClock(115200, 43)
+    start = c.map_batch([0], 10**12, 0)[0]
+    result = [c.map_batch([10*i], 10**12+(i-6)*10**7, i*10**7)[0]
+              for i in range(1, 8)]
+    assert result == [None]*6 + [start+10**7]
+    assert c.clock_steps == 1

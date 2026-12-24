@@ -277,6 +277,8 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 
 ## Estimator performance
 
+[Camera–IMU mounting, image geometry and FPS experiments](RIG_CALIBRATION.md)
+
 [MSCKF visual updates and filter consistency](MSCKF_CONSISTENCY.md)
 
 [Camera and IMU timestamp experiments](TIMESTAMP_SYNC.md) · [Rotation calibration tool](tools/estimate_time_offset.py)
