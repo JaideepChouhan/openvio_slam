@@ -65,6 +65,12 @@ class FeatureManager:
         self._current_pts: np.ndarray = np.zeros((0, 2), dtype=np.float32)
         self._current_ids: List[int]  = []
 
+    def clear_tracks(self):
+        """Discard all associations while preserving the camera frame counter."""
+        self._features.clear()
+        self._current_ids.clear()
+        self._current_pts = np.empty((0, 2), dtype=np.float32)
+
     def process_frame(
         self,
         img_curr: np.ndarray,

@@ -52,6 +52,8 @@ def generate_launch_description():
     args = [
         DeclareLaunchArgument('vio_blas_threads', default_value='1'),
         DeclareLaunchArgument('vio_cv_threads', default_value='1'),
+        DeclareLaunchArgument('max_camera_coast_s', default_value='1.5',
+                              description='Maximum camera interval with IMU coverage after init'),
         DeclareLaunchArgument('camera_time_offset_ms', default_value='0.0',
                               description='Add this calibrated offset to image time for VIO'),
         DeclareLaunchArgument('rig_yaml', default_value='',
@@ -215,6 +217,8 @@ def generate_launch_description():
             'n_features':     500,
             'calib_width':  ParameterValue(LaunchConfiguration('calib_width'), value_type=int),
             'calib_height': ParameterValue(LaunchConfiguration('calib_height'), value_type=int),
+            'max_camera_coast_s': ParameterValue(
+                LaunchConfiguration('max_camera_coast_s'), value_type=float),
             'camera_time_offset_ms': ParameterValue(
                 LaunchConfiguration('camera_time_offset_ms'), value_type=float),
             'gyro_noise':     0.005,

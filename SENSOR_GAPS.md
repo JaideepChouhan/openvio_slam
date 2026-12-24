@@ -58,3 +58,128 @@ rig. A second estimator adds load. Use the same sensor settings each time.
 ```sh
 OPENBLAS_NUM_THREADS=1 python3 tools/benchmark_gaps.py --pause-ms 200 --trials 3
 ```
+
+## 2. Resume after a short camera interruption
+
+The original 500 ms condition linked the lifetime of a feature track to
+the lifetime of the entire inertial state. These have different needs.
+Optical flow needs two images close in time. Inertial propagation needs
+ordered samples covering the full interval. The following policy separates
+them.
+
+| Condition at the next accepted image | Action |
+|---|---|
+| IMU interval over 50 ms or history overwritten | Reset and report `imu_gap` or `imu_overflow` |
+| No bounding IMU samples, late or out-of-order image | Reject the image without extrapolating |
+| Image interval over 500 ms during initialization | Restart initialization |
+| Initialized, IMU coverage intact, image interval over 500 ms through 1.5 s | Drop stale tracks and camera clones, propagate IMU, seed new tracks |
+| Image interval beyond the configured limit | Reset and report `image_gap` |
+
+The filtering equations still use every measured interval. Marginalizing all
+camera clones leaves the top-left 15×15 block of the joint covariance. This
+retains inertial uncertainty and all cross-correlations among the IMU
+variables. Pose, velocity, biases, path, map and frame counters survive.
+Old optical flow cannot justify zero velocity during the missing interval.
+Odometry resumes at the return frame. This remains a camera-driven system
+with no output while images are missing.
+
+The 1.5 s default is an engineering limit chosen to cover the measured
+0.96 s interruption with margin inside the roughly 3 s IMU history. It
+does not guarantee acceptable drift on every device. Set the launch
+argument `max_camera_coast_s:=0.5` to restore the previous camera limit.
+A real IMU loss or overflow always takes priority.
+
+### Experiment B. Keep the IMU and withhold images
+
+We suppressed image callbacks for 920 ms in each trial. At about 25 Hz this
+usually removes 23 frames. Timing is wall-clock based, so the actual interval
+between accepted images varies. Each run used fresh live sensor data.
+
+| Trial group | Resets | Longest odometry pauses by trial | Largest single position step by trial |
+|---|---:|---|---|
+| Original | 3/3 | 4,585 / 4,360 / 4,308 ms | Origin reset each time |
+| Recovery enabled | 0/3 | 1,155 / 1,042 / 1,246 ms | 45.10 / 9.60 / 7.24 mm |
+| Recovery after 12 s extra settling | 0/3 | 1,021 / 1,115 / 1,027 ms | 4.90 / 2.16 / 2.19 mm |
+
+The original run lost its coordinate frame. A small step after resetting to
+zero would be misleading. In the first recovery run, the three measured
+camera intervals were 924, 966 and 1,251 ms. The larger initial position
+step matters. A stationary system can still drift during IMU-only
+propagation, especially before bias estimates settle. The extra settling
+run is an observation from this rig, not a guaranteed error bound.
+
+Two negative controls produced one reset each. Dropping IMU callbacks for
+200 ms caused a 212.1 ms IMU gap. Withholding images for 1,700 ms yielded
+a 1,562 ms accepted-image interval. The logs identified the correct
+cause in both cases. The running robot estimator received unmodified
+sensor streams throughout these experiments.
+
+```sh
+python3 tools/benchmark_gaps.py --camera-only --pause-ms 920
+python3 tools/benchmark_gaps.py --camera-only --pause-ms 920 --settle-s 12
+python3 tools/benchmark_gaps.py --imu-only --pause-ms 200 --trials 1
+python3 tools/benchmark_gaps.py --camera-only --pause-ms 1700 --trials 1
+python3 tools/trace_sensor_gaps.py --seconds 180
+```
+
+### Motion checks
+
+The [regression tests](tests/test_gap_recovery.py) include a synthetic rig
+with an initial x position of 3 m, velocity 1 m/s and yaw rate 0.2 rad/s.
+After a 965 ms interruption the filter reached 3.965 m and 0.193 rad.
+It ignored stale stationary evidence, preserved the inertial covariance
+during clone removal and resumed tracking with matching frame numbers.
+
+Replaying `turn_20261220_184732` with a 250 ms warm-up and zero time
+correction yielded 1,034 synchronized images. Compared to the previous
+implementation, timestamps and feature decisions matched. The maximum
+absolute difference was zero for the 986 state samples and final covariance.
+
+For a motion stress test, we picked the largest rotation over 14 image
+intervals in that reference. We removed the 13 images with header
+nanoseconds strictly between 1797772668220484130 and 1797772669197084228,
+keeping every IMU sample. The reference rotated 60.61° in 976.6 ms.
+All 1,021 remaining images synchronized with zero resets. On the first
+return frame the estimate differed from full replay by 0.0107° and
+0.30 mm. Across all 973 common states, the maximum differences were
+0.0494° or less and 14.95 mm. This measures sensitivity to the missing
+images. Both runs share the same IMU, camera calibration and initialization
+fallback, so neither supplies independent ground truth.
+
+### Live observation
+
+The [passive observer](tools/trace_sensor_gaps.py) compares source stamps
+with monotonic callback spacing. It stores timestamps only. Its own queue
+can also be delayed. Correlate its reports with the estimator log and USB
+diagnostics before inferring losses.
+
+In the six-minute baseline the observer saw 35,679 IMU samples with a
+maximum stamp interval of 11.1 ms. The estimator reset twice. The first
+was the 960 ms camera event above. During the ten seconds around the
+second reset the observer saw 996 IMU samples while VIO counted 972.
+The longest observer IMU stamp interval in that window was 11.1 ms.
+This is consistent with local subscriber loss under load, which we
+reproduced in experiment A. The original estimator had no per-cause log
+to assign every earlier reset retrospectively.
+
+After rebuilding and restarting only the estimator, the three-minute
+stationary observation saw **zero origin resets**. The observer received
+17,821 IMU samples at 99.61 Hz, 4,224 images at 23.53 Hz and 4,183 odometry
+messages at 23.48 Hz. Each subscription joins separately. The largest IMU
+callback delay between samples was 347.4 ms, while the maximum IMU stamp
+interval was 11.1 ms. The maximum image stamp interval was 349.5 ms, below
+the recovery threshold. Only the controlled trials and interrupted
+recording exercised longer camera gaps on the new code.
+
+Latency still varied under load. Odometry header age at receipt was
+73.1 ms median and 246.1 ms P95, with a maximum callback interval of
+683.2 ms. The earlier six-minute observation had 71.2 ms median and
+191.0 ms P95. Background workloads differed and included test instances
+and replay. These windows do not establish a long-term reset rate or a
+latency improvement. Camera delivery and acceleration bias remain worth
+measuring separately.
+
+The package built successfully, the launch arguments were checked, and
+96 software tests plus the JavaScript camera scheduler test passed in an
+isolated checkout. The USB protocol test stayed excluded while the live
+driver owned the port. No motor commands or firmware changes were needed.

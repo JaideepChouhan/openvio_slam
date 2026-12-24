@@ -20,11 +20,16 @@ from vio_node import OpenVIOSLAMNode
 
 class Probe(OpenVIOSLAMNode):
     suppress_until = 0.
+    ignore_imu_until = 0.
     odometry = 0
     last_pose_time = 0.
     max_odom_gap = 0.
     last_position = None
     max_step = 0.
+
+    def _imu_callback(self, msg):
+        if time.monotonic() >= self.ignore_imu_until:
+            super()._imu_callback(msg)
 
     def _image_callback(self, msg):
         if time.monotonic() >= self.suppress_until:
@@ -49,12 +54,19 @@ class Probe(OpenVIOSLAMNode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pause-ms', type=int, default=200)
+    parser.add_argument('--settle-s', type=float, default=0.,
+                        help='Additional warm-up after the first 15 odometry outputs')
     parser.add_argument('--trials', type=int, default=3)
-    parser.add_argument('--camera-only', action='store_true',
-                        help='Suppress test images while continuing IMU callbacks')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--camera-only', action='store_true',
+                      help='Suppress test images while continuing IMU callbacks')
+    mode.add_argument('--imu-only', action='store_true',
+                      help='Drop IMU callbacks in this process to test hard reset')
     args = parser.parse_args()
     if not 0 < args.pause_ms <= 5000 or args.trials < 1:
         parser.error('Use a pause of 1 to 5000 ms and at least one trial')
+    if not np.isfinite(args.settle_s) or args.settle_s < 0:
+        parser.error('Use a finite nonnegative settling interval')
     cv2.setNumThreads(1)
     rclpy.init(args=['--ros-args', '-r', '__node:=gap_benchmark',
                      '--log-level', 'warn'])
@@ -71,13 +83,17 @@ def main():
             if time.monotonic() - start > 20:
                 raise RuntimeError("No stable VIO output. Check /imu, /camera_info and /image")
             spin(.1)
+        spin(args.settle_s)
         base = node._timeline.resets
         pause = args.pause_ms / 1000.
         for i in range(args.trials):
             before = node._timeline.resets
             count = node.odometry
             node.max_odom_gap = node.max_step = 0.
-            if args.camera_only:
+            if args.imu_only:
+                node.ignore_imu_until = time.monotonic() + pause
+                spin(pause)
+            elif args.camera_only:
                 node.suppress_until = time.monotonic() + pause
                 spin(pause)
             else:

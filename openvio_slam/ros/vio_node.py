@@ -155,6 +155,15 @@ class OpenVIOSLAMNode(Node):
             'camera_time_offset_ms', 0.0,
             ParameterDescriptor(read_only=True, description='Add to image time to obtain IMU time')
         ).value
+        coast = self.declare_parameter(
+            'max_camera_coast_s', 1.5,
+            ParameterDescriptor(read_only=True, description='Maximum interval between accepted '
+                                'frames with continuous IMU after initialization')
+        ).value
+        if not np.isfinite(coast) or coast < ImuTimeline.FLOW_TIMEOUT_NS * 1e-9:
+            raise ValueError('max_camera_coast_s must be finite and at least 0.5 s')
+        self._max_coast_ns = round(coast * 1e9)
+        self._camera_recoveries = 0
         self._camera_offset_ns = round(offset_ms * 1e6)
         self.get_logger().info(f'Camera time correction {offset_ms:+.3f} ms')
 
@@ -351,7 +360,9 @@ class OpenVIOSLAMNode(Node):
 
     def _advance_to(self, stamp, timeout=.05):
         ns = stamp.sec * 10**9 + stamp.nanosec
-        batch = self._timeline.take(ns, timeout)
+        previous = self._timeline.cursor
+        limit = self._max_coast_ns if self._initialized else ImuTimeline.FLOW_TIMEOUT_NS
+        batch = self._timeline.take(ns, timeout, max_image_gap_ns=limit)
         if batch is None:
             self.get_logger().warn(f"Image outside IMU timeline: {dict(self._timeline.rejected)}",
                                    throttle_duration_sec=2.)
@@ -359,6 +370,17 @@ class OpenVIOSLAMNode(Node):
         restart, steps = batch
         if restart:
             self._restart_after_gap()
+        elif previous is not None and ns - previous > ImuTimeline.FLOW_TIMEOUT_NS:
+            # The timeline has continuous coverage, but KLT and the stationary
+            # gate cannot use an old image. Keep the IMU marginal and origin.
+            self._prev_img = self._prev_kps = None
+            self._feature_mgr.clear_tracks()
+            self._msckf.state.clear_camera_window()
+            self._visual_flow_valid = self._last_zupt_applied = False
+            self._camera_recoveries += 1
+            self.get_logger().warn(
+                f"Camera gap {(ns-previous)/1e6:.1f}ms with IMU coverage. "
+                f"Reseeding tracks, origin preserved. Recoveries={self._camera_recoveries}")
         if sum(step[2] for step in steps) > .2:
             self._visual_flow_valid = False
         for step in steps:

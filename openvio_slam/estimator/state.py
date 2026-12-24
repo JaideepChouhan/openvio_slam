@@ -104,6 +104,11 @@ class VIOState:
         P_new[old_dim:, old_dim:] = J @ P_old @ J.T
         self.P = P_new
 
+    def clear_camera_window(self):
+        """Marginalize every camera clone, retaining the full IMU covariance."""
+        self.camera_window.clear()
+        self.P = self.P[:self.IMU_DIM, :self.IMU_DIM].copy()
+
     def remove_oldest_camera(self) -> CameraState:
         """Remove the oldest camera state and corresponding rows/cols from P."""
         if not self.camera_window:

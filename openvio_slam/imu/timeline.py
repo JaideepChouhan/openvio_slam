@@ -12,6 +12,8 @@ def camera_stamp(stamp, offset_ns):
 
 
 class ImuTimeline:
+    FLOW_TIMEOUT_NS = 500_000_000
+
     def __init__(self, capacity=300, max_lag_ns=500_000_000):
         self.queue = deque(maxlen=capacity)
         self.ready = Condition()
@@ -41,7 +43,7 @@ class ImuTimeline:
             self.ready.notify()
             return True
 
-    def take(self, target, timeout=.05):
+    def take(self, target, timeout=.05, *, max_image_gap_ns=FLOW_TIMEOUT_NS):
         """Return (restart, steps) or None. Never extrapolate or rewind.
 
         Each step carries gyro, acceleration, propagation dt and the physical
@@ -59,7 +61,7 @@ class ImuTimeline:
                 self.rejected['lag'] += 1
                 return None
             cause = self._pending_reset
-            if not cause and self.cursor is not None and target - self.cursor > 500_000_000:
+            if not cause and self.cursor is not None and target - self.cursor > max_image_gap_ns:
                 cause = ('image_gap', target - self.cursor)
             restart = cause is not None
             if restart or self.left is None:
