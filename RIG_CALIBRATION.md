@@ -220,3 +220,52 @@ The ROS package rebuilt successfully. 82 software tests passed, including
 a simulated profile round trip from the solver through the TF parameters.
 The standalone phone scheduler test also passed. The serial protocol script
 is excluded from automated runs while the live driver owns the USB device.
+
+## 4. Two failed pickups exposed a sensor fault
+
+Two captures failed even though the camera connection stayed live. After
+the first failure, reopening the Uno serial connection restored normal
+gravity and a stationary gyro near zero. The problem recurred on movement.
+Both bags are excluded from extrinsic fitting.
+
+| Local capture | Largest IMU gap | First 100 / last 200 median ‖a‖ (m/s²) | Samples over 30 m/s² |
+|---|---:|---:|---:|
+| rig_train_20261224_104121 | 714 ms | 9.987 / 39.987 | 65.96% |
+| rig_first_20261224_104514 | 113 ms | 9.968 / 39.962 | 91.47% |
+
+An acceleration triplet near zero or (−0.0023, −0.0023, −0.0023) preceded
+the transition. In the latter case each component looks like a raw −1
+count. Afterwards even at rest the gyro read around (−0.11, 0.24, −0.03)
+rad/s. A packet checksum can be correct when the sensor read was wrong.
+A fourfold gain change is consistent with lost sensor range configuration.
+We did not observe the old register contents during the fault. An intermittent
+power, ground or I²C connection remains a possible physical cause. A software
+accelerometer multiplier would hide the symptom and corrupt healthy samples.
+
+### Controller changes and checks
+
+The repository Uno sketch previously consumed 14 bytes without checking
+the I²C transfer and assumed ±8 g and ±2000 deg/s persisted. The new
+[guard](robot_controller/mpu_guard.h) checks the transfer, rejects empty
+blocks and verifies both range fields after each burst. It also protects
+bias estimation. A failure stops motor output, interrupts packets, tries
+initialization again and discards stale commands. The gap forces estimator
+reinitialization. Existing stationary gyro bias survives recovery so motion
+is not accidentally absorbed as bias. Persistent faults require a physical
+inspection with power disconnected.
+
+```sh
+g++ -std=c++11 -Wall -Wextra -Werror tests/mpu_guard.cpp -o /tmp/mpu-test
+/tmp/mpu-test
+arduino-cli compile --fqbn arduino:avr:uno robot_controller
+```
+
+The simulated bus tests cover short transfers, NACKs, missing bytes, all
+zeros, all ones, loss of either range and a return to valid data. The
+installed Uno program differed from the repository sketch. We saved a local
+backup of its 32 KiB flash and 1 KiB EEPROM before the operator-approved
+upload with motor power off. The new image uses the repository's 43-byte
+stream, ASCII motor commands and CAL. The previous binary command extensions
+are absent. No motor operation was tested. The uploader verified all 10,296
+bytes of the new application. On restart the IMU provided about 100 Hz,
+9.99 m/s² and a near-zero gyro at rest.

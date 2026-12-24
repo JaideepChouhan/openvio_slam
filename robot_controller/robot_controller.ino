@@ -54,6 +54,7 @@
 #include <Wire.h>
 #include <EEPROM.h>
 #include <math.h>
+#include "mpu_guard.h"
 
 // ─── Motor pins (Cytron MDD20A) ───────────────────────────────────────────────
 #define PIN_LEFT_PWM   5
@@ -91,9 +92,9 @@
 
 // ─── Conversion constants ─────────────────────────────────────────────────────
 // Gyro ±2000 dps → 16.4 LSB/(°/s) → rad/s
-#define GYRO_SCALE    (1.0f / 16.4f * (float)M_PI / 180.0f)
+#define GYRO_SCALE    (1.0f / mpu::gyro_lsb_per_dps * (float)M_PI / 180.0f)
 // Accel ±8g → 4096 LSB/g → m/s²
-#define ACCEL_SCALE   (1.0f / 4096.0f * 9.80665f)
+#define ACCEL_SCALE   (1.0f / mpu::accel_lsb_per_g * 9.80665f)
 // Magnetometer: 14-bit output → 0.6 µT/LSB (with ASAX correction applied)
 #define MAG_SCALE     0.6f
 
@@ -146,18 +147,15 @@ void setup() {
 
     Wire.begin();
     Wire.setClock(400000);
+    Wire.setWireTimeout(3000, true);  // Bound a stalled transaction on AVR.
 
-    // Init MPU-9250 (and embedded AK8963)
-    if (!init_mpu9250()) {
-        // Fatal: blink error code
-        while (true) {
-            digitalWrite(LED_BUILTIN, HIGH); delay(200);
-            digitalWrite(LED_BUILTIN, LOW);  delay(200);
-        }
+    // Start with stationary bias calibration. A failed burst must never
+    // contribute to the bias or be saved in EEPROM.
+    while (!init_mpu9250() || !calibrate_gyro()) {
+        digitalWrite(LED_BUILTIN, HIGH);
+        delay(250);
     }
-
-    // ── Always calibrate gyro on startup (user requirement) ─────────────────
-    calibrate_gyro();
+    while (Serial.available()) Serial.read();
 
     last_imu_ms   = millis();
     last_motor_ms = millis();
@@ -173,7 +171,10 @@ void loop() {
     // ── 100 Hz IMU send ───────────────────────────────────────────────────────
     if (!calibrating && (now - last_imu_ms) >= IMU_INTERVAL_MS) {
         last_imu_ms = now;
-        read_mpu();
+        if (!read_mpu()) {
+            recover_mpu();
+            return;
+        }
         read_ak8963();
 
         float gx, gy, gz, ax, ay, az, mx, my, mz;
@@ -224,7 +225,7 @@ void process_command(const char* cmd) {
 
     // Calibration command: "CAL"
     if (strncmp(cmd, "CAL", 3) == 0) {
-        calibrate_gyro();
+        if (!calibrate_gyro()) recover_mpu();
         return;
     }
 }
@@ -233,29 +234,18 @@ void process_command(const char* cmd) {
 // MPU-9250 INIT
 // =============================================================================
 bool init_mpu9250() {
-    // Check WHO_AM_I (register 0x75)
-    Wire.beginTransmission(MPU_ADDR);
-    Wire.write(0x75);
-    Wire.endTransmission(false);
-    Wire.requestFrom((uint8_t)MPU_ADDR, (uint8_t)1);
-    if (!Wire.available()) {
-        return false;   // MPU not responding
-    }
-    uint8_t who = Wire.read();
-
-    if (who != 0x71 && who != 0x70 && who != 0x68 && who != 0x73 && who != 0x74) {
-        // Unknown WHO_AM_I — warn but continue
-        // (some MPU-6500 clones return different values)
-    }
+    uint8_t who;
+    if (!mpu::burst(Wire, MPU_ADDR, 0x75, &who, 1) || who == 0 || who == 0xff)
+        return false;
 
     // Wake up, PLL clock from gyro
     mpu_write(REG_PWR_MGMT_1, 0x01);
     delay(100);
 
     // Gyro: ±2000 dps
-    mpu_write(REG_GYRO_CFG, 0x18);
+    mpu_write(REG_GYRO_CFG, mpu::gyro_range);
     // Accel: ±8g
-    mpu_write(REG_ACCEL_CFG, 0x10);
+    mpu_write(REG_ACCEL_CFG, mpu::accel_range);
     // Accel DLPF 20 Hz
     mpu_write(REG_ACCEL_CFG2, 0x04);
     // Gyro DLPF 20 Hz
@@ -270,7 +260,7 @@ bool init_mpu9250() {
     // Init AK8963 (magnetometer) — always returns true, even if mag missing
     init_ak8963();
 
-    return true;   // MPU itself is working
+    return mpu::ranges_ok(Wire, MPU_ADDR);
 }
 
 void init_ak8963() {
@@ -320,19 +310,33 @@ void init_ak8963() {
 // =============================================================================
 // SENSOR READS
 // =============================================================================
-void read_mpu() {
-    Wire.beginTransmission(MPU_ADDR);
-    Wire.write(REG_ACCEL_XOUT);
-    Wire.endTransmission(false);
-    Wire.requestFrom((uint8_t)MPU_ADDR, (uint8_t)14);
+bool read_mpu() {
+    uint8_t data[14];
+    if (!mpu::checked_sample(Wire, MPU_ADDR, data)) return false;
+    raw_ax = mpu::word_be(data);
+    raw_ay = mpu::word_be(data+2);
+    raw_az = mpu::word_be(data+4);
+    raw_gx = mpu::word_be(data+8);
+    raw_gy = mpu::word_be(data+10);
+    raw_gz = mpu::word_be(data+12);
+    return true;
+}
 
-    raw_ax = (int16_t)((Wire.read() << 8) | Wire.read());
-    raw_ay = (int16_t)((Wire.read() << 8) | Wire.read());
-    raw_az = (int16_t)((Wire.read() << 8) | Wire.read());
-    Wire.read(); Wire.read();   // skip temperature
-    raw_gx = (int16_t)((Wire.read() << 8) | Wire.read());
-    raw_gy = (int16_t)((Wire.read() << 8) | Wire.read());
-    raw_gz = (int16_t)((Wire.read() << 8) | Wire.read());
+void recover_mpu() {
+    // Interrupt the stream so VIO explicitly resets. Reuse the last good
+    // stationary bias. Recalibrating here would absorb real angular motion.
+    motor_left = motor_right = 0;
+    set_motor(0, 0);
+    mag_ready = false;
+    digitalWrite(LED_BUILTIN, HIGH);
+    do {
+        delay(100);
+    } while (!init_mpu9250() || !read_mpu());
+    // No stale motor commands accumulated during recovery may be executed.
+    cmd_len = 0;
+    while (Serial.available()) Serial.read();
+    last_imu_ms = millis();
+    digitalWrite(LED_BUILTIN, LOW);
 }
 
 void read_ak8963() {
@@ -455,7 +459,7 @@ void set_motor(int left, int right) {
 // =============================================================================
 // GYRO BIAS CALIBRATION
 // =============================================================================
-void calibrate_gyro() {
+bool calibrate_gyro() {
     calibrating = true;
     set_motor(0, 0);
 
@@ -465,16 +469,13 @@ void calibrate_gyro() {
     long gx_sum = 0, gy_sum = 0, gz_sum = 0;
 
     for (int i = 0; i < N; i++) {
-        Wire.beginTransmission(MPU_ADDR);
-        Wire.write(REG_GYRO_XOUT);
-        Wire.endTransmission(false);
-        Wire.requestFrom((uint8_t)MPU_ADDR, (uint8_t)6);
-        int16_t gx_raw = (int16_t)((Wire.read() << 8) | Wire.read());
-        int16_t gy_raw = (int16_t)((Wire.read() << 8) | Wire.read());
-        int16_t gz_raw = (int16_t)((Wire.read() << 8) | Wire.read());
-        gx_sum += gx_raw;
-        gy_sum += gy_raw;
-        gz_sum += gz_raw;
+        if (!read_mpu()) {
+            calibrating = false;
+            return false;
+        }
+        gx_sum += raw_gx;
+        gy_sum += raw_gy;
+        gz_sum += raw_gz;
         delay(2);
     }
 
@@ -482,10 +483,11 @@ void calibrate_gyro() {
     bias_gy = (float)gy_sum / N;
     bias_gz = (float)gz_sum / N;
 
-    save_bias_eeprom();   // optional, kept for record
+    // Retain the previous EEPROM contents. Bias is measured on every boot.
 
     digitalWrite(LED_BUILTIN, LOW);    // LED off – calibration done
     calibrating = false;
+    return true;
 }
 
 // =============================================================================
