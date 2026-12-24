@@ -48,13 +48,14 @@ def main():
     parser.add_argument("bag")
     parser.add_argument("fit", type=Path)
     parser.add_argument("traces", type=Path, nargs="+")
+    parser.add_argument("--portrait-v7", action="store_true")
     args = parser.parse_args()
     fit = json.loads(args.fit.read_text())
     if fit.get("warnings") or fit.get("R_IC") is None:
         parser.error("Supply a successful multi-axis fit")
     cv2.setNumThreads(1)
     _, epoch, _ = next(bag_messages(args.bag, {"/imu": Imu}))
-    _, _, pairs = read_bag(args.bag)
+    _, _, pairs = read_bag(args.bag, args.portrait_v7)
     print(json.dumps(compare(pairs, epoch, fit["R_IC"], args.traces), indent=2))
 
 

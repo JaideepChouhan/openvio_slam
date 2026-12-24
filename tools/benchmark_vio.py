@@ -22,7 +22,7 @@ from sensor_msgs.msg import Image, Imu, CameraInfo
 from vio_node import OpenVIOSLAMNode
 
 
-def load(node, path, warmup_ms=0):
+def load(node, path, warmup_ms=0, portrait_v7=False):
     reader = bag.SequentialReader()
     reader.open(bag.StorageOptions(uri=str(path), storage_id="mcap"),
                 bag.ConverterOptions("", ""))
@@ -34,6 +34,9 @@ def load(node, path, warmup_ms=0):
         topic, data, t = reader.read_next()
         msg = deserialize_message(data, types[topic])
         if topic == "/camera_info":
+            if portrait_v7:
+                from tools.estimate_time_offset import portrait_v7_k
+                msg.k = portrait_v7_k(msg.k, msg.width, msg.height).ravel()
             node._camera_info_callback(msg)
         elif node._camera_ready:
             stamp = msg.header.stamp
@@ -187,6 +190,8 @@ def main():
     parser.add_argument("--trace-updates", action="store_true",
                         help="Log each visual Kalman correction. Adds overhead to replay.")
     parser.add_argument("--cv", type=int, default=1)
+    parser.add_argument("--portrait-v7", action="store_true",
+                        help="Test old portrait canvas intrinsics on confirmed v7 bags only")
     args = parser.parse_args()
     cv2.setNumThreads(args.cv)
     ros_args = ["--ros-args", "--log-level", "error",
@@ -196,7 +201,7 @@ def main():
     rclpy.init(args=ros_args)
     node = OpenVIOSLAMNode()
     try:
-        data = replay(node, load(node, args.bag, args.warmup_ms),
+        data = replay(node, load(node, args.bag, args.warmup_ms, args.portrait_v7),
                       round(args.camera_shift_ms * 1e6), args.trace_updates)
         np.savez(args.output, **data)
         if args.reference:

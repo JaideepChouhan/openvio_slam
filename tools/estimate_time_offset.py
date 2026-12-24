@@ -57,7 +57,21 @@ def bag_messages(path, types):
         yield topic, ts.sec * 10**9 + ts.nanosec, msg
 
 
-def read_bag(path):
+def portrait_v7_k(k, width, height):
+    """Model the old canvas draw at 480x640 rotated into a 640x480 crop.
+
+    Assumes K describes the undistorted *aspect ratio* of the same optical
+    frame at full resolution. Does not restore pixels outside the crop.
+    """
+    if (width, height) != (640, 480):
+        raise ValueError("The v7 portrait model requires a 640x480 canvas")
+    sx, sy = height / width, width / height
+    warp = np.array([[sx, 0, (width-1)*(1-sx)/2],
+                     [0, sy, (height-1)*(1-sy)/2], [0, 0, 1]])
+    return warp @ np.reshape(k, (3, 3))
+
+
+def read_bag(path, portrait_v7=False):
     from sensor_msgs.msg import CameraInfo, Image, Imu
 
     imu, calib = [], None
@@ -79,6 +93,8 @@ def read_bag(path):
     if calib is None or calib[2] != "plumb_bob" or min(calib[3][0], calib[3][4]) <= 0:
         raise ValueError("Need calibrated /camera_info with plumb_bob distortion")
     k, d = np.reshape(calib[3], (3, 3)), np.asarray(calib[4])
+    if portrait_v7:
+        k = portrait_v7_k(k, *calib[:2])
     pairs = []
     previous = None
     count = 0
@@ -232,11 +248,13 @@ def main():
     parser.add_argument("--limit-ms", type=int, default=250)
     parser.add_argument("--output", type=Path, help="Write the measured results as JSON")
     parser.add_argument("--reference", type=Path, help="Test a previous fit without refitting")
+    parser.add_argument("--portrait-v7", action="store_true",
+                        help="Test the old rotated portrait draw geometry offline")
     args = parser.parse_args()
     cv2.setNumThreads(1)
     try:
         reference = json.loads(args.reference.read_text()) if args.reference else None
-        report = estimate(*read_bag(args.bag), limit_ms=args.limit_ms, reference=reference)
+        report = estimate(*read_bag(args.bag, args.portrait_v7), limit_ms=args.limit_ms, reference=reference)
     except ValueError as error:
         parser.error(str(error))
     summary = json.dumps(report, indent=2, allow_nan=False)

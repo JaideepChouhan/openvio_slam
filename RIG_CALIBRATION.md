@@ -72,3 +72,55 @@ The JavaScript test feeds an ideal 30 Hz source through the real scheduler
 and checks 10, 15, 20, 24 and 30 FPS, backpressure, clock expiry and the
 portrait draw dimensions. Real camera throughput must be measured separately.
 Raw images, bags and host-specific connection details stay local.
+
+## 2. Compare new delivery and reprocess the old bags
+
+The v8 picture fills the canvas. `rig_v8_20261224_103350` contained 496
+images, 494 matching odometry messages and 3,198 IMU samples. There were
+no non-increasing stamps. The recorder joined the IMU topic later, so 458
+images lie inside its recorded IMU span. This was a live delivery test, with
+other jobs running on the laptop. It cannot isolate a single cause of jitter.
+
+| Live recording | Median spacing | Image median / P95 age | Odom median / P95 age |
+|---|---:|---:|---:|
+| Previous phone page | 70.1 ms | 80.9 / 120.3 ms | 102.3 / 172.0 ms |
+| v8 | 70.1 ms | 49.5 / 128.6 ms | 69.9 / 156.4 ms |
+
+Median image age fell 39%. Image P95 rose 8.3 ms. Both observed streams
+delivered roughly 14.2 FPS. The browser can select a cap above the actual
+supply. A fast estimator cannot manufacture fresh frames. The phone's
+source counter and congestion skips help distinguish those cases.
+
+### Why we rejected an attractive shortcut
+
+Assume that the old K described a full 4:3 image before the old canvas warp.
+Then scale the first two rows about the image center by 0.75 and 4/3. This is
+a testable assumption. It could be wrong if the original lens calibration
+already included resampling or if the phone used another camera mode.
+
+I ran both December 20 rotation bags with a 250 ms warm-up, a single native
+thread per pool and three variants. Every column uses identical image pairs
+and the same original ray-based reference per recording. The first column
+uses the original turn-derived rotation, −47 ms and the placeholder lever arm.
+The second changes only K. The third also refits orientation and time (−50 ms)
+on the first run with that K. The repeat is independent.
+
+| Rotation RMS, degrees | Prior experiment | Warp K | Warp K + refit |
+|---|---:|---:|---:|
+| turn_20261220_184732, 827 pairs | 0.938 | 0.981 | 0.966 |
+| repeat_20261220_185113, 834 pairs | 0.489 | 0.582 | 0.564 |
+
+The fixed reference itself depends on the original K. A second diagnostic,
+the held-out gyro versus tracked-ray rate RMS after each fit, also worsened
+from 0.244 to 0.300 rad/s on the first run and 0.093 to 0.130 on the repeat.
+Fused tracks rose from 114 to 388 on the repeat with the warp alone.
+More accepted tracks can coexist with worse alignment. These are internal
+consistency tests without surveyed poses. No legacy correction is enabled.
+
+To reproduce, start with the [rotation replay](MSCKF_CONSISTENCY.md).
+Add `--portrait-v7` to `tools/benchmark_vio.py` for column two. For column
+three also refit with `tools/estimate_time_offset.py --portrait-v7`, use
+that R_IC with the same p_IC, and supply the fitted time via
+`--camera-shift-ms`. Run `tools/rotation_report.py` on the three traces
+together with the unchanged original fit and original K. Its optional
+`--portrait-v7` changes the reference and is omitted for the table above.

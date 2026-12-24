@@ -98,3 +98,12 @@ def test_replay_scores_use_the_same_camera_intervals(tmp_path):
     for score in compare(pairs, epoch, r, paths).values():
         assert score["pairs"] == 2
         assert score["rms_deg"] < 1e-10
+
+
+def test_legacy_portrait_projection_about_pixel_center():
+    from tools.estimate_time_offset import portrait_v7_k
+
+    k = np.array([[500., 0, 319.5], [0., 510., 239.5], [0., 0., 1.]])
+    result = portrait_v7_k(k, 640, 480)
+    np.testing.assert_allclose(result[:, 2], k[:, 2])
+    np.testing.assert_allclose(result.diagonal(), [375., 680., 1.])
