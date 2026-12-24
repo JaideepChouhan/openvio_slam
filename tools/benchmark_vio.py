@@ -35,9 +35,9 @@ def load(node, path, warmup_ms=0, portrait_v7=False, camera=None):
         msg = deserialize_message(data, types[topic])
         if topic == "/camera_info":
             if camera is not None:
-                if (msg.width, msg.height) != (640, 480):
+                k, d, size = camera
+                if (msg.width, msg.height) != size:
                     raise ValueError("Profile resolution differs from bag")
-                k, d = camera
                 msg.k, msg.d = k.ravel(), d.tolist()
             if portrait_v7:
                 from tools.estimate_time_offset import portrait_v7_k
@@ -51,6 +51,8 @@ def load(node, path, warmup_ms=0, portrait_v7=False, camera=None):
             if topic == "/image":
                 if warmup_ms and (first_imu is None or ns < first_imu + warmup_ms * 10**6):
                     continue
+                if (msg.width, msg.height) != (node._camera_model.width, node._camera_model.height):
+                    raise ValueError("Image resolution differs from camera model")
                 if msg.encoding != "bgr8" or msg.step != 3 * msg.width:
                     raise ValueError("Expected packed BGR8")
                 pixels = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width, 3)
@@ -203,10 +205,10 @@ def main():
     if args.rig_yaml:
         if args.extrinsic_yaml or args.camera_shift_ms or args.portrait_v7:
             parser.error("Choose a full rig or separate camera/mount options")
-        from openvio_slam.utils.rig import load_rig
-        _, _, args.camera_shift_ms, k, d = load_rig(args.rig_yaml)
+        from openvio_slam.utils.rig import load_profile
+        _, _, args.camera_shift_ms, k, d, size = load_profile(args.rig_yaml)
         args.extrinsic_yaml = args.rig_yaml
-        camera = k, d
+        camera = k, d, size
     cv2.setNumThreads(args.cv)
     ros_args = ["--ros-args", "--log-level", "error",
                 "-p", f"camera_time_offset_ms:={args.camera_shift_ms}"]

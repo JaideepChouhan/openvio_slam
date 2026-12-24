@@ -269,3 +269,113 @@ stream, ASCII motor commands and CAL. The previous binary command extensions
 are absent. No motor operation was tested. The uploader verified all 10,296
 bytes of the new application. On restart the IMU provided about 100 Hz,
 9.99 m/s² and a near-zero gyro at rest.
+
+## 5. Keep camera geometry stable across browser changes | 24 December 2026
+
+### Locate the first bad pixels
+
+The same mount produced a good morning image and a sideways, stretched
+checkerboard after reconnecting. Switching v8 to 15 FPS did not clear it.
+The incoming JPEG already contained the distortion. Decoding that JPEG
+locally and comparing with the simultaneous ROS BGR8 image gave identical
+pixels. Rotating at the ROS bridge would have left the stretch in place.
+
+For a nearly front-facing board, measure the median horizontal and vertical
+neighbor vectors in **board coordinates**. The table uses the length of the
+median column vector and the median length of row steps. The ratio is row
+spacing divided by column spacing. A tilted board or perspective can change
+this number, so use it as a diagnostic with a fixed target. It cannot verify
+the physical square size or determine which end of a symmetric board is up.
+
+| View | Board samples | Column step, px | Row step, px | Ratio |
+|---|---:|---:|---:|---:|
+| Morning upright recording | 75 | 31.57 | 31.42 | 0.995 |
+| v8 after reconnect, 30 selected | 1 | 17.42 | 30.75 | 1.765 |
+| v8 after selecting 15 | 10 | 17.39 | 30.71 | 1.767 |
+| v9 at 15 | 10 | 22.94 | 22.82 | 0.995 |
+| v9 after switching to 30 | 10 | 22.94 | 22.87 | 0.997 |
+
+The board framing differed across sessions. Compare the ratios and row
+directions rather than absolute sizes. The bad frame had rows tilted 87°
+from horizontal. The v9 higher-rate sample measured 0.7°. The keyboard below
+the board confirmed the image was upright. At both v9 settings, 16 of 16
+matched JPEG and ROS frames agreed pixel for pixel.
+
+### Explain the rotation and stretch together
+
+The v8 scheduler read video dimensions once. We ran that scheduler from
+`3801de5` with an initial 480×640 video, then supplied 640×480 before the
+first draw. It rotated +90° and drew the new pixels into a 480×640 rectangle.
+The axis scales were 480/640 and 640/480. Their ratio was 16/9, or 1.778.
+When metadata stays current v8 can look normal. Its preview showed the
+source video, which could also hide an incorrect outgoing canvas.
+
+The v9 diagnostics later observed 640×480 → 480×640 → 640×480, with the
+display dimensions and screen angle changing at different times. This
+supports the reproduced failure mechanism. v8 had no such telemetry, so
+the exact event that triggered the earlier failure remains unknown.
+
+### Keep a calibrated output across changes
+
+* The [phone page](web_controller/static/phone/index.html) draws from the
+  current VideoFrame display size when available and reads current video
+  dimensions on the fallback path. The preview is the actual outgoing
+  canvas. Two selected frames are skipped after a geometry change.
+* A landscape frame gets no extra turn. For portrait pixels on a landscape
+  screen, the screen angle selects the turn direction. Drawing uses one
+  scale on both axes. Ambiguous portrait orientation or a mismatched aspect
+  pauses publication. The relay logs dimensions and angles on changes.
+* The default output stays 640×480. For another calibrated landscape raster,
+  give the same complete rig YAML to the relay and ROS at startup. The
+  estimator rejects mismatched initial CameraInfo and incompatible image
+  layouts before consuming IMU data. Replay checks the profile and image
+  sizes as well. Keep one calibration per session. A lens, field of view,
+  zoom or mount change can invalidate calibration even at identical sizes.
+
+Run the first two commands in separate terminals with ROS sourced. Omit both
+profile options for the default setup. Run the checker with a stationary,
+nearly front-facing board after the phone connects. It writes no camera data.
+
+```sh
+python3 tools/phone_relay.py "$LAPTOP_IP" --rig-yaml "$RIG"
+ros2 launch openvio_slam openvio_slam.launch.py rig_yaml:="$RIG"
+python3 tools/check_camera_geometry.py --board 8 6 --samples 16
+node tests/phone_fps.js
+python3 -m pytest -q tests/test_camera_geometry.py
+```
+
+### Throughput and regression checks
+
+The stationary v9 estimator processed 376 frames in a 25 s interval at the
+15 FPS setting. After switching to 30 and loading the rebuilt estimator,
+a fresh probe measured 24.79 JPEGs/s, 24.78 decoded images/s, 24.76 odometry
+messages/s and 99.63 IMU samples/s from header times. The earlier 30 FPS
+trial also delivered about 25 FPS. These measurements do not establish why
+the phone fell short of 30.
+
+| Stationary trial | Delivered FPS | VIO CPU | Six processes combined |
+|---|---:|---:|---:|
+| Earlier 15 FPS recording | ~14.2 | 47.5% | 109.7% |
+| v9 with 30 selected | ~24.7 | 65.8% | 146.9% |
+
+100% means one logical CPU. The means use five 5 s samples for the earlier
+trial and three for v9. They include VIO, IMU, camera bridge, rosbridge,
+dashboard and phone relay. They exclude monitoring, recording, browser and
+phone costs. Background work and camera modes differed. A controlled
+comparison would alternate caps on the same page and scene.
+
+We replayed `turn_20261220_184732` with a 250 ms warm-up, zero shift and
+one native thread per pool before and after the changes. All 1,034 images
+synchronized. Timestamps and feature decisions matched, with zero maximum
+absolute difference in the 986 state samples and final covariance. Replay
+starts downstream of the phone. It checks compatibility with existing
+images and cannot establish new motion accuracy. The live IMU still had a
+packet interruption and VIO reset its origin. Startup also reported a
+scale-1 initialization fallback. Investigate continuity before attempting
+another moving calibration run. No new extrinsics were applied.
+
+The ROS build, phone scheduler tests and 90 software tests on the isolated
+commit snapshot passed. The USB protocol test stayed excluded while the
+driver owned the device. After the estimator restart, additional sensor-gap
+resets occurred without a matching serial timeout warning. Check both
+timestamp streams before assigning all resets to the Arduino.

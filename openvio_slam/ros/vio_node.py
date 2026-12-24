@@ -143,6 +143,10 @@ class OpenVIOSLAMNode(Node):
         self.declare_parameter('accel_noise', 0.085)
         self.declare_parameter('extrinsic_yaml', 'config/extrinsic.yaml')
         self.declare_parameter('slam_yaml', 'config/slam.yaml')
+        # Standalone playback can infer the raster from the first CameraInfo.
+        # In a launch, reject a bridge that silently rescales the calibration.
+        self._calib_size = (self.declare_parameter('calib_width', 0).value,
+                            self.declare_parameter('calib_height', 0).value)
         offset_ms = self.declare_parameter(
             'camera_time_offset_ms', 0.0,
             ParameterDescriptor(read_only=True, description='Add to image time to obtain IMU time')
@@ -275,6 +279,12 @@ class OpenVIOSLAMNode(Node):
     def _camera_info_callback(self, msg: CameraInfo):
         if self._camera_ready:
             return
+        if self._calib_size != (0, 0) and (msg.width, msg.height) != self._calib_size:
+            self.get_logger().warn(
+                f"CameraInfo {msg.width}×{msg.height} differs from calibration "
+                f"{self._calib_size}. Check phone and launch profiles.",
+                throttle_duration_sec=2.)
+            return
 
         cam_config = {
             'fx': msg.k[0], 'fy': msg.k[4],
@@ -402,8 +412,18 @@ class OpenVIOSLAMNode(Node):
                 self._msckf.state.v_GI = np.zeros(3)
 
     def _image_callback(self, msg: Image):
-        if self._camera_ready:
-            self._img_queue.put(msg)
+        if not self._camera_ready:
+            return
+        model = self._camera_model
+        if ((msg.width, msg.height) != (model.width, model.height)
+                or msg.encoding != 'bgr8' or msg.step != 3 * msg.width
+                or len(msg.data) != msg.height * msg.step):
+            self.get_logger().warn(
+                f"Skipping {msg.width}×{msg.height} {msg.encoding}. "
+                f"Expected calibrated {model.width}×{model.height} packed BGR8.",
+                throttle_duration_sec=2.)
+            return
+        self._img_queue.put(msg)
 
     def _image_worker(self):
         while True:

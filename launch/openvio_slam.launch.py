@@ -213,6 +213,8 @@ def generate_launch_description():
         parameters=[{
             'window_size':    20,
             'n_features':     500,
+            'calib_width':  ParameterValue(LaunchConfiguration('calib_width'), value_type=int),
+            'calib_height': ParameterValue(LaunchConfiguration('calib_height'), value_type=int),
             'camera_time_offset_ms': ParameterValue(
                 LaunchConfiguration('camera_time_offset_ms'), value_type=float),
             'gyro_noise':     0.005,

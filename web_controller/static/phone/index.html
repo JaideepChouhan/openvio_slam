@@ -141,14 +141,15 @@
         rgba(0,0,0,.08) 4px
       );
     }
-    #video {
+    #video { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    #canvas {
       display: block;
       width: 100%;
       max-height: 200px;
-      object-fit: cover;
+      object-fit: contain;
       mix-blend-mode: normal;
     }
-    #canvas { display: none; }
+
     .hud-corner {
       position: absolute;
       width: 16px; height: 16px;
@@ -319,7 +320,7 @@
     <div class="pulse-dot" id="dot-live"></div>
     <div class="sys-ident">
       <div class="sys-name">OpenVIO Bridge</div>
-      <div class="sys-sub">CAMERA ONLY · v8 (live FPS)</div>
+      <div class="sys-sub">CAMERA ONLY · v9 (adaptive camera)</div>
     </div>
     <span id="clock">--:--:--</span>
   </div>
@@ -339,7 +340,7 @@
 
   <div id="preview-wrap">
     <video id="video" autoplay muted playsinline></video>
-    <canvas id="canvas"></canvas>
+    <canvas id="canvas" width="640" height="480"></canvas>
     <div class="hud-corner tl"></div>
     <div class="hud-corner tr"></div>
     <div class="hud-corner bl"></div>
@@ -350,7 +351,7 @@
     </div>
     <div id="orientation-warn">
       <div class="ow-icon">⟳</div>
-      <div class="ow-text">ROTATE DEVICE TO LANDSCAPE<br>Portrait orientation increases latency.</div>
+      <div class="ow-text">ROTATE DEVICE TO LANDSCAPE<br>Publishing paused until landscape returns.</div>
     </div>
   </div>
 
@@ -400,17 +401,11 @@ const JPEG_QUALITY     = 0.82;
 const MAX_LOG_LINES    = 120;
 const STALL_MS         = 2000;
 
-// ── Target output dims ──────────────────────────────────────────────────────
-// The pipeline (camera_info, SLAM, calibration) expects landscape 640×480.
-// We force the canvas to this size no matter what the phone's camera gives
-// us, scaling + rotating as needed.
-const TARGET_W = 640;
-const TARGET_H = 480;
-
-// If source is portrait (h > w), rotate by this many degrees to make it
-// landscape. -90 = counter-clockwise, +90 = clockwise. Flip the sign if
-// the resulting image is upside-down.
-const ROTATE_DEG = +90;
+// The relay can supply a calibrated output size. Direct hosting uses the
+// default camera profile declared on the preview canvas.
+const target = document.getElementById('canvas');
+const TARGET_W = target.width;
+const TARGET_H = target.height;
 
 // ── State ───────────────────────────────────────────────────────────────────
 let ros = null, imgTopic = null, camStream = null;
@@ -527,7 +522,7 @@ async function startCamera() {
     if (navigator.getUserMedia) {
       return new Promise((resolve, reject) => {
         navigator.getUserMedia(
-          { video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'environment' }, audio: false },
+          { video: { width: { ideal: TARGET_W }, height: { ideal: TARGET_H }, facingMode: 'environment' }, audio: false },
           (stream) => {
             camStream = stream;
             video.srcObject = stream;
@@ -560,16 +555,16 @@ async function startCamera() {
   try {
     camStream = await navigator.mediaDevices.getUserMedia({
       video: {
-        width:       { ideal: 640, min: 320 },
-        height:      { ideal: 480, min: 240 },
-        aspectRatio: { ideal: 4 / 3 },
+        width:       { ideal: TARGET_W },
+        height:      { ideal: TARGET_H },
+        aspectRatio: { ideal: TARGET_W / TARGET_H },
         frameRate:   { ideal: 30 },
         facingMode:  { ideal: 'environment' },
       },
       audio: false,
     }).catch(() =>
       navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'environment' },
+        video: { width: { ideal: TARGET_W }, height: { ideal: TARGET_H }, facingMode: 'environment' },
         audio: false,
       })
     );
@@ -592,10 +587,89 @@ async function startCamera() {
 }
 
 // ── Frame capture ───────────────────────────────────────────────────────────
-// We force the canvas to TARGET_W × TARGET_H (landscape 640×480). If the
-// phone's camera source is portrait, we rotate it in-canvas. If it's already
-// landscape, we just scale. The Pi receives an already-correct JPEG and does
-// zero rotation work.
+// A video element may swap axes between loadedmetadata and the first pixels.
+// Prefer a frame with its own dimensions. The browser draws display coordinates
+// (including the frame rotation), so do not apply its rotation a second time.
+function frameLayout(width, height, angle, targetW, targetH) {
+  if (!(width > 0 && height > 0 && targetW > targetH)) return null;
+  const portrait = height > width;
+  const w = portrait ? height : width;
+  const h = portrait ? width : height;
+  // A new field of view has no known intrinsics. Never mask it with
+  // anisotropic scaling, a crop or black bars.
+  if (Math.abs(w * targetH - h * targetW) > targetW / 2) return null;
+  let turn = 0;
+  if (portrait) {
+    const orientation = ((angle % 360) + 360) % 360;
+    if (orientation !== 90 && orientation !== 270) return null;
+    turn = orientation === 90 ? -1 : 1;
+  }
+  return {turn, width, height, scale: targetW / w};
+}
+
+function drawCameraFrame(ctx, source, layout) {
+  const {turn, scale, width, height} = layout;
+  ctx.save();
+  try {
+    ctx.translate(TARGET_W / 2, TARGET_H / 2);
+    if (turn) ctx.rotate(turn * Math.PI / 2);
+    ctx.scale(scale, scale);
+    // Use the frame's natural size. Never fit a new frame into a stale rectangle.
+    ctx.drawImage(source, -width / 2, -height / 2);
+  } finally {
+    ctx.restore();
+  }
+}
+
+function cameraRenderer() {
+  let previous = '', stable = 0;
+  let useFrame = typeof VideoFrame === 'function';
+  return function render(metadata) {
+    const angle = screen.orientation?.angle ?? window.orientation ?? 0;
+    let frame;
+    if (useFrame) {
+      try { frame = new VideoFrame(video); }
+      catch { useFrame = false; }
+    }
+    try {
+      const w = frame ? frame.displayWidth : video.videoWidth;
+      const h = frame ? frame.displayHeight : video.videoHeight;
+      const key = [w,h,angle,video.videoWidth,video.videoHeight,
+                   metadata.width,metadata.height,frame?.rotation].join('/');
+      const layout = frameLayout(w, h, angle, TARGET_W, TARGET_H);
+      if (key !== previous) {
+        previous = key;
+        stable = 0;
+        ctx2d.clearRect(0, 0, TARGET_W, TARGET_H);
+        const track = camStream?.getVideoTracks()[0]?.getSettings?.() || {};
+        const details = {
+          video: [video.videoWidth, video.videoHeight],
+          callback: [metadata.width, metadata.height],
+          track: [track.width, track.height],
+          coded: [frame?.codedWidth, frame?.codedHeight],
+          display: [w, h], angle, rotation: frame?.rotation,
+          turn: layout?.turn, output: [TARGET_W, TARGET_H]
+        };
+        $('cam-res').textContent = w + '×' + h;
+        $('cam-size-tag').textContent = layout ? TARGET_W + '×' + TARGET_H : 'CHECK CAMERA';
+        log('Geometry ' + JSON.stringify(details), layout ? 'info' : 'warn');
+        if (relay && clockSocket?.readyState === WebSocket.OPEN)
+          clockSocket.send(JSON.stringify({geometry: details}));
+        if (!layout) {
+          setCamStatus('PAUSED', 'warn');
+          log('No matching calibrated view. Check the camera aspect and screen orientation.', 'warn');
+        }
+      }
+      // Debounce a transient portrait frame when the browser starts/resumes.
+      if (!layout || ++stable < 3) return false;
+      drawCameraFrame(ctx2d, frame || video, layout);
+      return true;
+    } finally {
+      frame?.close();
+    }
+  };
+}
+
 function startCameraLoop(fps) {
   clearInterval(frameTimer);
   clearInterval(fpsTimer);
@@ -606,16 +680,7 @@ function startCameraLoop(fps) {
   let congested = 0;
   camFpsAccum = 0;
 
-  const vw = video.videoWidth;
-  const vh = video.videoHeight;
-
-  canvas.width  = TARGET_W;
-  canvas.height = TARGET_H;
-
-  const needRotate = vh > vw;                     // portrait source
-  const rotDeg     = needRotate ? ROTATE_DEG : 0;
-
-  log(`Camera: ${vw}×${vh}, Canvas: ${canvas.width}×${canvas.height}, rotate ${rotDeg}°`, 'info');
+  const render = cameraRenderer();
 
   function publishFrame(tick, metadata = {}) {
     if (!imgTopic || !isLandscape || video.readyState < 2) return;
@@ -632,34 +697,8 @@ function startCameraLoop(fps) {
     if (relay && tick - clockUpdated > 10000) return;
     const stampMs = relay ? frameTime + clockOffset : Date.now();
     if (stampMs <= previousTime || tick - frameTime > 500) return;
+    if (!render(metadata)) return;
     previousTime = stampMs;
-
-    // ── Fill canvas with the (possibly rotated, possibly scaled) frame ──
-    if (needRotate) {
-      // Portrait source rotated 90° to fill landscape target.
-      // Scale so the rotated image just fits inside TARGET_W × TARGET_H.
-      const scale = Math.min(TARGET_W / vh, TARGET_H / vw);
-      // drawImage takes the unrotated source dimensions.
-      const drawW = vw * scale;
-      const drawH = vh * scale;
-      ctx2d.save();
-      ctx2d.translate(TARGET_W / 2, TARGET_H / 2);
-      ctx2d.rotate(rotDeg * Math.PI / 180);
-      ctx2d.drawImage(video, -drawW / 2, -drawH / 2, drawW, drawH);
-      ctx2d.restore();
-    } else {
-      // Landscape source — scale to fit target.
-      const scale = Math.min(TARGET_W / vw, TARGET_H / vh);
-      const drawW = vw * scale;
-      const drawH = vh * scale;
-      ctx2d.drawImage(
-        video,
-        (TARGET_W - drawW) / 2,
-        (TARGET_H - drawH) / 2,
-        drawW, drawH
-      );
-    }
-    // ────────────────────────────────────────────────────────────────────
 
     const now  = Date.now();
     const sec  = Math.floor(stampMs / 1000);
@@ -841,10 +880,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-log('OpenVIO Camera Bridge v8 loaded (live FPS).', 'ok');
+log('OpenVIO Camera Bridge v9 loaded (adaptive camera).', 'ok');
 log(`Will publish → ${TOPIC_COMPRESSED}`, 'info');
 log(`Frames will be stamped frame_id='${FRAME_ID}'`, 'info');
-log(`Target canvas: ${TARGET_W}×${TARGET_H}, rotation (if portrait): ${ROTATE_DEG}°`, 'info');
+log(`Calibrated output: ${TARGET_W}×${TARGET_H}`, 'info');
 log('If camera fails, you need HTTPS or enable insecure origins in Chrome.', 'warn');
 if (relay) log('Secure relay with host clock sync', 'ok');
 </script>
