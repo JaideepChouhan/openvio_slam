@@ -379,3 +379,5 @@ commit snapshot passed. The USB protocol test stayed excluded while the
 driver owned the device. After the estimator restart, additional sensor-gap
 resets occurred without a matching serial timeout warning. Check both
 timestamp streams before assigning all resets to the Arduino.
+
+The follow-up [stationary sensor gap study](SENSOR_GAPS.md) traces the resets and tests recovery.

@@ -20,7 +20,9 @@ class ImuTimeline:
         self.latest = None
         self.cursor = None
         self.left = None
-        self.restart = False
+        self._pending_reset = None
+        self.last_reset = None
+        self.reset_counts = Counter()
         self.resets = 0
         self.lag_ns = 0
 
@@ -31,9 +33,9 @@ class ImuTimeline:
                 return False
             if self.latest is not None and ns - self.latest > 50_000_000:
                 self.queue.clear()
-                self.restart = True
-            if len(self.queue) == self.queue.maxlen:
-                self.restart = True
+                self._pending_reset = ('imu_gap', ns - self.latest)
+            if len(self.queue) == self.queue.maxlen and not self._pending_reset:
+                self._pending_reset = ('imu_overflow', ns - self.queue[0][0])
             self.queue.append((ns, gyro, accel))
             self.latest = ns
             self.ready.notify()
@@ -56,8 +58,10 @@ class ImuTimeline:
             if self.latest - target > self.max_lag_ns:
                 self.rejected['lag'] += 1
                 return None
-            restart = self.restart or (self.cursor is not None and
-                                       target - self.cursor > 500_000_000)
+            cause = self._pending_reset
+            if not cause and self.cursor is not None and target - self.cursor > 500_000_000:
+                cause = ('image_gap', target - self.cursor)
+            restart = cause is not None
             if restart or self.left is None:
                 if not self.queue or self.queue[0][0] > target:
                     self.rejected['no_left'] += 1
@@ -66,10 +70,12 @@ class ImuTimeline:
                     # Never bridge outages with stale flow or old camera poses.
                     while len(self.queue) > 1 and self.queue[1][0] <= target:
                         self.queue.popleft()
+                    self.last_reset = cause
+                    self.reset_counts[cause[0]] += 1
                     self.resets += 1
                 self.left = self.queue.popleft()
                 self.cursor = self.left[0]
-                self.restart = False
+                self._pending_reset = None
 
             self.lag_ns = self.latest - target
             steps = []

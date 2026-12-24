@@ -113,3 +113,18 @@ def test_backward_clock_step_never_emits_a_duplicate():
               for i in range(1, 8)]
     assert result == [None]*6 + [start+10**7]
     assert c.clock_steps == 1
+
+
+def test_reset_reports_loss_and_preserves_reason_through_rejected_frames():
+    t = ImuTimeline(capacity=3)
+    t.add(1, 0., 0.)
+    t.take(1, 0)
+    t.add(800_000_001, 0., 0.)
+    assert t.take(700_000_001, 0) is None
+    assert t.take(800_000_001, 0) == (True, [])
+    assert t.last_reset == ('imu_gap', 800_000_000)
+    for i in range(4):
+        t.add(810_000_001 + 10_000_000*i, 0., 0.)
+    assert t.take(840_000_001, 0) == (True, [])
+    assert t.last_reset == ('imu_overflow', 30_000_000)
+    assert t.reset_counts == {'imu_gap': 1, 'imu_overflow': 1}

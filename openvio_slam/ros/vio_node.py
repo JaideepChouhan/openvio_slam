@@ -91,8 +91,12 @@ class OpenVIOSLAMNode(Node):
         # Subscribers
         self._sub_img = self.create_subscription(
             Image, '/image', self._image_callback, reliable_qos)
+        # KEEP_LAST can evict unread messages even under RELIABLE delivery.
+        # Reserve one second at 100 Hz for the small IMU messages only.
         self._sub_imu = self.create_subscription(
-            Imu, '/imu', self._imu_callback, reliable_qos)
+            Imu, '/imu', self._imu_callback, QoSProfile(
+                reliability=ReliabilityPolicy.RELIABLE,
+                history=HistoryPolicy.KEEP_LAST, depth=100))
         self._sub_info = self.create_subscription(
             CameraInfo, '/camera_info', self._camera_info_callback, reliable_qos)
 
@@ -324,7 +328,11 @@ class OpenVIOSLAMNode(Node):
             self._n_imu += 1
 
     def _restart_after_gap(self):
-        self.get_logger().warn("Sensor gap: resetting VIO origin. Hold the robot still.")
+        reason, gap_ns = self._timeline.last_reset
+        self.get_logger().warn(
+            f"Sensor gap: {reason} {gap_ns / 1e6:.1f}ms, "
+            f"resets={dict(self._timeline.reset_counts)}. "
+            "Resetting VIO origin. Hold the robot still.")
         self._initialized = False
         self._frame_id = 0
         self._prev_img = self._prev_kps = None
