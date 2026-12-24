@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenVIO | Stationary calibration target</title>
+<style>
+  html,body {margin:0;background:white;height:100%;overflow:hidden}
+  body {display:grid;place-items:center;font:16px system-ui;color:#142e42}
+  canvas {display:block;image-rendering:pixelated}
+  button {position:fixed;bottom:8px;font:inherit;background:#eaf4fe;
+          color:inherit;border:0;padding:8px 15px;cursor:pointer}
+  :fullscreen button {display:none}
+</style>
+<canvas aria-label="Nine by seven squares. Eight by six inner corners."></canvas>
+<button>Enter full screen • Measure the full width of nine squares • Esc to leave</button>
+<script>
+const board = document.querySelector('canvas');
+function draw() {
+  const scale = devicePixelRatio;
+  const step = Math.floor(scale * Math.min(innerWidth/11, innerHeight/8.5));
+  board.width = 9*step;
+  board.height = 7*step;
+  board.style.width = board.width/scale+'px';
+  board.style.height = board.height/scale+'px';
+  const ctx = board.getContext('2d');
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0,0,board.width,board.height);
+  ctx.fillStyle = 'black';
+  for (let i=0; i<9; ++i)
+    for (let j=0; j<7; ++j)
+      if ((i+j)%2 === 0) ctx.fillRect(i*step,j*step,step,step);
+}
+document.querySelector('button').onclick=()=>document.documentElement.requestFullscreen();
+window.addEventListener('resize',draw);
+draw();
+</script>
+</html>

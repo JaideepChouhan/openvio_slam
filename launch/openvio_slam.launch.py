@@ -23,6 +23,8 @@ from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     LogInfo,
+    OpaqueFunction,
+    SetLaunchConfiguration,
     RegisterEventHandler,
     TimerAction,
 )
@@ -34,6 +36,16 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
+def configure_rig(context):
+    path = LaunchConfiguration('rig_yaml').perform(context)
+    if not path:
+        return []
+    from openvio_slam.utils.rig import launch_parameters
+    values = launch_parameters(path)
+    return [LogInfo(msg=f'Using full rig profile {path} for VIO, camera and TF')] + [
+        SetLaunchConfiguration(key, value) for key, value in values.items()]
+
+
 def generate_launch_description():
     pkg = FindPackageShare('openvio_slam')
 
@@ -42,6 +54,8 @@ def generate_launch_description():
         DeclareLaunchArgument('vio_cv_threads', default_value='1'),
         DeclareLaunchArgument('camera_time_offset_ms', default_value='0.0',
                               description='Add this calibrated offset to image time for VIO'),
+        DeclareLaunchArgument('rig_yaml', default_value='',
+                              description='Complete rig profile overrides mount, intrinsics and time'),
         # ── Hardware ─────────────────────────────────────────────────────
         DeclareLaunchArgument('serial_port', default_value='/dev/ttyUSB0'),
         DeclareLaunchArgument('baud_rate',   default_value='115200'),
@@ -118,6 +132,7 @@ def generate_launch_description():
             'image_out_topic':      '/image',
             'camera_info_out_topic':'/camera_info',
 
+            'dist_coeffs': ParameterValue(LaunchConfiguration('rig_dist')),
             'calib_width':  ParameterValue(LaunchConfiguration('calib_width'),  value_type=int),
             'calib_height': ParameterValue(LaunchConfiguration('calib_height'), value_type=int),
             'fx':           ParameterValue(LaunchConfiguration('fx'),           value_type=float),
@@ -204,8 +219,7 @@ def generate_launch_description():
             'accel_noise':    0.085,
             'slam_yaml':      PathJoinSubstitution(
                                   [pkg, 'config', 'slam.yaml']),
-            'extrinsic_yaml': PathJoinSubstitution(
-                                  [pkg, 'config', 'extrinsic.yaml']),
+            'extrinsic_yaml': LaunchConfiguration('rig_extrinsic'),
         }],
         arguments=['--ros-args', '--log-level', log_level],
     )
@@ -258,6 +272,10 @@ def generate_launch_description():
 
     return LaunchDescription([
         *args,
+        SetLaunchConfiguration('rig_extrinsic', PathJoinSubstitution(
+            [pkg, 'config', 'extrinsic.yaml'])),
+        SetLaunchConfiguration('rig_dist', '[0.125731, -0.437518, 0.002239, -0.001562, 0.0]'),
+        OpaqueFunction(function=configure_rig),
         LogInfo(msg='OpenVIO-SLAM bringing up…'),
         rosbridge_node,
         start_after_rosbridge,

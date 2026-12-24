@@ -124,3 +124,99 @@ that R_IC with the same p_IC, and supply the fitted time via
 `--camera-shift-ms`. Run `tools/rotation_report.py` on the three traces
 together with the unchanged original fit and original K. Its optional
 `--portrait-v7` changes the reference and is omitted for the table above.
+
+## 3. Estimate a complete transform with a fixed board
+
+Use a flat target with a white border. Count **inner corners**. For an 8×6
+pattern the full checkered area spans 9×7 squares. Measure the long side in
+millimetres and divide by nine. At 23 mm per square that edge is 207 mm.
+Printing and screen zoom can change the size. A monocular image alone cannot
+verify the physical length. For a screen target, open `/target.html` on the
+laptop dashboard, enter full screen, measure, then leave the view unchanged.
+
+Secure the board and rigidly mount the phone. Keep the camera mode and screen
+orientation fixed. With motors idle and cables clear, hold still for at least
+seven seconds, then move the **whole unit** by hand for 45–55 seconds. Keep
+all corners in view. Combine gentle roll, nod and left/right turns at varied
+speeds with short pauses, sideways and depth changes. Avoid motion blur. End
+still. Repeat independently with a different motion sequence.
+
+```sh
+python3 tools/rig_capture.py ~/slam_ws/board_train --seconds 65
+python3 tools/rig_capture.py ~/slam_ws/board_repeat --seconds 65
+# Example only. Substitute the measured square size.
+python3 tools/calibrate_rig.py extract ~/slam_ws/board_train /tmp/a.npz --square-mm 23
+python3 tools/calibrate_rig.py extract ~/slam_ws/board_repeat /tmp/b.npz --square-mm 23
+python3 tools/calibrate_rig.py fit /tmp/a.npz /tmp/b.npz --report /tmp/fit.json
+python3 tools/calibrate_rig.py fit /tmp/a.npz /tmp/b.npz --refit-intrinsics \
+  --report /tmp/refit.json --candidate /tmp/rig.yaml
+```
+
+1. Store subpixel corners and inertial samples locally. Use the supplied
+   plumb-bob camera model or fit K and distortion on the first run only.
+   Solve each board pose with PnP. Exclude views above 2 px RMS or behind
+   the camera. Keep roll within about 60° of the first view to disambiguate
+   the ordering of a symmetric target.
+2. Integrate bias-corrected angular rates on SO(3). Match visual and inertial
+   rotation vectors over roughly 280 ms intervals with robust nonlinear
+   least squares. Optimize R_IC and the signed shift added to each camera stamp.
+   A single rotation axis cannot fix all three orientation parameters.
+3. Let G be the initial gyro frame and W the board frame. PnP gives the
+   board center `t_CW`. Up to a constant, the measured camera center is
+   `p_GC = -R_GI R_IC t_CW`. Gyro propagation supplies R_GI. With measured
+   specific force a, constant accelerometer bias b and gravity g,
+
+   `p_GC(t) = p0 + v0 t + ∫∫ R_GI (a − b) dt² + g t² / 2 + R_GI p_IC`.
+
+   Difference neighboring interval velocities at actual image times, around
+   350 ms apart. The unknown initial position and velocity cancel. Fit p_IC,
+   b and g together. Inspect the singular values for translation after
+   projecting out the nuisance bias and gravity columns. Translation residuals
+   are changes in velocity in m/s. They are not position errors.
+4. Transfer the first transform and time shift unchanged to a second bag.
+   Compare its residual against zero and the default lever arm with the same
+   rotation and shift, fitting only gravity and bias for each comparison.
+   Independently refit the second run to measure repeatability. The screening
+   limits in `review()` are engineering checks. Even a pass needs a ruler check
+   of the lever arm, repeatable mounting and evaluation under actual motion.
+
+A successful candidate is opt-in. `--rig-yaml` in the replay and `rig_yaml:=`
+in the launcher apply the same K, distortion, mount and signed time shift.
+The launcher updates both static TF and VIO under the identity IMU-to-base
+assumption. The profile takes precedence over individual launch values.
+Use only with matching lens, image rotation, size and mount.
+
+```sh
+python3 tools/benchmark_vio.py ~/slam_ws/board_repeat /tmp/check.npz --rig-yaml /tmp/rig.yaml
+ros2 launch openvio_slam openvio_slam.launch.py rig_yaml:=/tmp/rig.yaml
+```
+
+The deterministic synthetic test uses 100 Hz inertial data, 15 FPS images,
+known translation (82, −26, 49) mm, −46 ms timing and 0.025 px corner noise.
+It recovered (82.14, −25.84, 49.02) mm and −46.03 ms. The independent motion
+changed the estimate by 1.28 mm and 0.092°. These check implementation and
+sign conventions in a controlled model. Gyro drift, rolling shutter, scale
+error, target motion and lens changes can dominate physical measurements.
+
+### Physical setup and higher FPS trial
+
+The operator confirmed the same hardware, requested 30 FPS on v8 and reported
+23 mm squares. The live view changed from sideways to upright on reconnect.
+All 48 inner corners were detected. Keep the upright stream separate from
+the earlier rotated/cropped recordings even on the same mount. An image
+rotation also changes the optical frame used by R_IC.
+
+`rig_fps30_20261224_104014` used the rebuilt stack, upright feed and the
+original tracker budget. Median image interval fell to 40.2 ms (about 24.9 FPS
+from median spacing), with P95 46.1 ms and a maximum gap of 159.1 ms.
+Image age was 47.8 / 66.5 ms median / P95. Odometry age was 68.7 / 153.5 ms.
+All 672 decoded images matched odometry timestamps, with 42 additional odometry
+samples outside the recorded image span. This is a short throughput trial with
+a stationary IMU. The scene, lighting, orientation and camera negotiation
+differ between trials. It demonstrates throughput potential without proving
+sustained tracking accuracy or a single cause of the rate change.
+
+The ROS package rebuilt successfully. 82 software tests passed, including
+a simulated profile round trip from the solver through the TF parameters.
+The standalone phone scheduler test also passed. The serial protocol script
+is excluded from automated runs while the live driver owns the USB device.

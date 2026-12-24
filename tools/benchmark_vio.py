@@ -22,7 +22,7 @@ from sensor_msgs.msg import Image, Imu, CameraInfo
 from vio_node import OpenVIOSLAMNode
 
 
-def load(node, path, warmup_ms=0, portrait_v7=False):
+def load(node, path, warmup_ms=0, portrait_v7=False, camera=None):
     reader = bag.SequentialReader()
     reader.open(bag.StorageOptions(uri=str(path), storage_id="mcap"),
                 bag.ConverterOptions("", ""))
@@ -34,6 +34,11 @@ def load(node, path, warmup_ms=0, portrait_v7=False):
         topic, data, t = reader.read_next()
         msg = deserialize_message(data, types[topic])
         if topic == "/camera_info":
+            if camera is not None:
+                if (msg.width, msg.height) != (640, 480):
+                    raise ValueError("Profile resolution differs from bag")
+                k, d = camera
+                msg.k, msg.d = k.ravel(), d.tolist()
             if portrait_v7:
                 from tools.estimate_time_offset import portrait_v7_k
                 msg.k = portrait_v7_k(msg.k, msg.width, msg.height).ravel()
@@ -192,7 +197,16 @@ def main():
     parser.add_argument("--cv", type=int, default=1)
     parser.add_argument("--portrait-v7", action="store_true",
                         help="Test old portrait canvas intrinsics on confirmed v7 bags only")
+    parser.add_argument("--rig-yaml", type=Path, help="Apply full profile to matching images")
     args = parser.parse_args()
+    camera = None
+    if args.rig_yaml:
+        if args.extrinsic_yaml or args.camera_shift_ms or args.portrait_v7:
+            parser.error("Choose a full rig or separate camera/mount options")
+        from openvio_slam.utils.rig import load_rig
+        _, _, args.camera_shift_ms, k, d = load_rig(args.rig_yaml)
+        args.extrinsic_yaml = args.rig_yaml
+        camera = k, d
     cv2.setNumThreads(args.cv)
     ros_args = ["--ros-args", "--log-level", "error",
                 "-p", f"camera_time_offset_ms:={args.camera_shift_ms}"]
@@ -201,7 +215,7 @@ def main():
     rclpy.init(args=ros_args)
     node = OpenVIOSLAMNode()
     try:
-        data = replay(node, load(node, args.bag, args.warmup_ms, args.portrait_v7),
+        data = replay(node, load(node, args.bag, args.warmup_ms, args.portrait_v7, camera),
                       round(args.camera_shift_ms * 1e6), args.trace_updates)
         np.savez(args.output, **data)
         if args.reference:
