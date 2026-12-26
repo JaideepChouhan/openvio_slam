@@ -183,3 +183,47 @@ The package built successfully, the launch arguments were checked, and
 96 software tests plus the JavaScript camera scheduler test passed in an
 isolated checkout. The USB protocol test stayed excluded while the live
 driver owned the port. No motor commands or firmware changes were needed.
+
+## Motion-triggered IMU gaps | 26 December 2026
+
+### Reproduce at the source boundary
+
+During the [IMU holds](IMU_CALIBRATION.md), 69,400 messages covered
+697.85 s. An independent subscriber recorded the ROS IMU header and
+host arrival time for every message. The driver reconstructs headers from
+the Uno millisecond clock, slewing the offset at most 0.1 ms per read.
+The following table compares adjacent samples. The subscriber timestamps
+are not wire-level measurements.
+
+| Elapsed s | Header interval ms | Arrival interval ms | Gyro norm before gap, rad/s |
+|---:|---:|---:|---:|
+| 121.79 | 275.0 | 283.0 | 0.048 |
+| 129.00 | 274.9 | 281.5 | 0.079 |
+| 183.46 | 378.0 | 380.5 | 0.216 |
+| 558.24 | 275.0 | 279.5 | 0.276 |
+
+Each event coincided with a driver warning after 150 ms without a valid
+packet. The packet checksum counter remained zero. The kernel log showed
+no USB disconnect in this interval. The Uno clock kept advancing across
+the gaps. In the first event just 173 packets arrived across 2,001 ms
+of controller time. A late ROS reader with intact buffered packets would
+still see consecutive controller sample times about 10 ms apart.
+
+On 5efb3fb the operator repeated three supported lift and tilt cycles
+with motor power off. A 40 s stationary lead-in was clean. During motion
+one 275.0 ms gap appeared at 46.70 s (269.84 ms between arrivals).
+VIO reset and had to wait for rest. Total 8,525 samples over 85.84 s,
+peak angular speed 0.93 rad/s, 29.90 s over 0.05 rad/s.
+
+### Why a brief failure can cost a quarter second
+
+The original sketch called recover_mpu after **one** invalid sample.
+That path stopped the motors, waited 100 ms, then used another 100 ms
+and 50 ms in sensor setup. It also spent time on I²C, optional compass
+setup and the next 10 ms sample period. Another failed probe added
+another wait. This explains the size and clustering of the gaps. Nothing
+in the old packet reported which transaction failed. We need fault
+telemetry to distinguish an interrupted read from lost configuration.
+
+Keep the 50 ms estimator gap threshold. Do not invent missing samples,
+hold the last rate across a long outage or relax the motor interlock.
