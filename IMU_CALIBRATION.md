@@ -164,3 +164,93 @@ On the repeat recording the sphere reduced peak distance from 1.281 m to
 trajectory would reward an estimator for suppressing motion. Leave the
 hardware constants out of the default pipeline. Scoring needs independent
 pose measurements before claiming improved trajectory accuracy.
+
+## 4. One-pose bias and tilt uncertainty
+
+The initial force average also provides a scalar observation. Assuming a
+stationary platform, calibrated gains and a small additive bias, the
+magnitude error measures the projection of that bias onto gravity to first
+order. It does not observe the other two bias components. The new MSCKF
+option uses that one observation, with the original isotropic bias prior.
+Set `init.condition_on_gravity` to `true` in the **loaded** slam.yaml
+before starting the node or replay to reproduce this variant. The default
+is false. No per-sample calibration pass or additional queue is needed.
+
+Let m be mean specific force, n = m / ‖m‖, T the averaging duration,
+D the delay until visual confirmation, B the initial per-axis bias
+variance, q the squared bias random-walk density and σ the acceleration
+noise density. Using a continuous-time white-noise plus Brownian bias model,
+
+```text
+V = B + q T / 3 + σ² / T        variance of the noisy mean
+C = B + q T / 2                 covariance of current bias with the mean
+U = B + q (T + D)               variance of current bias
+b_a = n (‖m‖ − g) C / V
+P_aa = U I − (C² / V) n nᵀ
+P_θa = (C / g) [n]×
+P_θθ = (V / g²) (I − n nᵀ) + P_yaw n nᵀ
+```
+
+The sign in the cross block follows from the body-frame right rotation
+error. With fixed measured force, g [n]× δθ + δb + noise = 0. The
+unobservable tangent bias and tilt are correlated. The yaw variance is
+inherited from the original local-frame prior. A 50,000-draw simulation
+checks the covariance blocks and bias gain, including a nonzero delay.
+The model assumes constant attitude during the hold and small errors.
+Gain errors, hand acceleration and thermal drift can violate it.
+
+### Results and release choice
+
+Compare 061aeb4 to the new initializer with conditioning enabled. Scores
+use common pairs within each row. The fitted experiment used the printed
+first-turn R_IC projected to a rotation, the original [0.1, 0, 0.05] m
+lever arm and −47 ms camera correction on **both** revisions.
+
+| Configuration | Common pairs | Rotation RMS before → after, degrees |
+|---|---:|---:|
+| Default turn | 821 | 1.09830 → 1.09681 |
+| Default repeat | 816 | 0.58224 → 0.62983 |
+| Fitted turn | 827 | 0.93787 → 0.93168 |
+| Fitted repeat | 817 | 0.49364 → 0.49297 |
+
+With conditioning, last-15-second displacement on the 30 FPS bag was
+6.21 mm, between 4.52 mm on the original and 9.05 mm with the new
+initializer alone. Guard peak was 0.580 m. The two old turn recordings
+are sensitive to the mount and timing assumptions. Keep the conditioning
+option off pending independent motion validation. Neither the fitted mount
+nor the sphere correction is enabled by this change.
+
+### Live stationary comparison
+
+Two test consumers processed the same phone and IMU streams without
+publishing poses or commanding motors. For each consumer measure 25 s
+from first odometry, with one BLAS and OpenCV thread. Peak is distance
+from its first pose. This is a short repeatability check on a resting
+robot. The consumers started at slightly different times.
+
+| Consumer | Outputs | Peak mm | End mm | CPU seconds | Resets |
+|---|---:|---:|---:|---:|---:|
+| 061aeb4 | 617 | 0.920 | 0.121 | 18.14 | 0 |
+| New startup with conditioning enabled | 622 | 0.134 | 0.018 | 18.04 | 0 |
+
+In a separate heavier trial with three test consumers and concurrent
+replay, all test consumers reset once before initialization. The new ones
+reported a 161 ms gap. The primary estimator did not log a matching
+reset. That trial cannot isolate the hardware. In its subsequent 25 s,
+peaks were 0.882 mm original, 1.137 mm new startup alone and 0.576 mm
+with conditioning. Laptop CPU measurements under this artificial load
+do not forecast Raspberry Pi throughput.
+
+### Installed default verification
+
+Rebuilt the ROS package and restarted just the estimator with the original
+launch parameters. This starts a new local origin. The default leaves the
+experimental corrections disabled. Startup took about 3.6 s from camera
+initialization, including 3.001 s of physical IMU averaging. Six early
+images lacked a left IMU sample and were rejected. A separate 25 s /odom
+check found one publisher, 618 messages (24.72 Hz), 0.157 mm maximum
+displacement relative to its first message and no estimator resets. The
+IMU ran at about 100 Hz. The image worker reported zero queue drops,
+although sync lag briefly reached 206 ms. These measurements are local
+stationary drift, not absolute position accuracy. The staged software
+suite passed 114 tests and the ROS package built successfully.

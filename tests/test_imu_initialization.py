@@ -62,3 +62,21 @@ def test_visual_gate(monkeypatch, tracks, flow, expected):
         OpenVIOSLAMNode._process_frame_init(node, stamp, np.zeros((10, 10)))
     assert node._initialized == expected
     assert node._msckf.initialize_from.called == expected
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_radial_conditioning_requires_opt_in(enabled):
+    from openvio_slam.estimator.msckf import MSCKF
+    init = VIOInitializer(dict(static_init_duration=1., condition_on_gravity=enabled))
+    for _ in range(100):
+        init.add_imu_measurement(np.zeros(3), [0., 0., 9.95], .01)
+    init.confirm_stationary(True)
+    filt = MSCKF({}, SimpleNamespace(fx=510., fy=510.), dict(R_IC=np.eye(3), p_IC=np.zeros(3)))
+    state = init.get_initial_state()
+    filt.initialize_from(state)
+    np.testing.assert_array_equal(state['b_a'], np.zeros(3))
+    np.testing.assert_allclose(filt.state.b_a[:2], 0.)
+    if enabled:
+        assert 0 < filt.state.b_a[2] < .14
+    else:
+        assert filt.state.b_a[2] == 0

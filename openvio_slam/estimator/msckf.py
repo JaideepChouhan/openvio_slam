@@ -71,7 +71,7 @@ class MSCKF:
         self.meas_noise = sigma_px**2
 
     def initialize_from(self, initial):
-        """Transfer the independent static gyro calibration to a fresh filter."""
+        """Transfer the stationary estimates to a fresh filter."""
         self.state.initialize_from(initial)
         duration = initial.get('gyro_average_s', 0.)
         if duration > 0:
@@ -81,6 +81,32 @@ class MSCKF:
             age = initial.get('gyro_average_age_s', 0.)
             variance = self.sigma_g**2 / duration + self.sigma_bg**2 * (duration/3 + age)
             self.state.P[9:12, 9:12] = np.eye(3) * variance
+
+            if 'stationary_specific_force' in initial:
+                self._condition_on_gravity(initial['stationary_specific_force'], duration, age)
+
+    def _condition_on_gravity(self, mean, duration, age):
+        """Condition a fresh isotropic bias prior on one stationary average."""
+        p = self.state.P
+        g = np.linalg.norm(self.gravity)
+        magnitude = np.linalg.norm(mean)
+        n = mean / magnitude
+        radial = np.outer(n, n)
+        prior = p[12, 12]
+        walk = self.sigma_ba**2
+        # Variance of the noisy average, its covariance with the current
+        # bias and variance of the current bias under Brownian evolution.
+        average = prior + walk * duration / 3 + self.sigma_a**2 / duration
+        cross = prior + walk * duration / 2
+        current = prior + walk * (duration + age)
+        # Only the radial component of the bias is observable.
+        self.state.b_a = self.state.b_a + n * ((magnitude - g) * cross / average)
+        p[12:15, 12:15] = current * self._eye3 - cross**2 / average * radial
+        # Right attitude error: df = g [n]x dtheta + db + noise.
+        # The tangent bias uncertainty also appears as tilt uncertainty.
+        p[:3, :3] = p[0, 0] * radial + average / g**2 * (self._eye3 - radial)
+        p[:3, 12:15] = hat(n) * (cross / g)
+        p[12:15, :3] = p[:3, 12:15].T
 
     def propagate(self, gyro: np.ndarray, accel: np.ndarray, dt: float):
         """

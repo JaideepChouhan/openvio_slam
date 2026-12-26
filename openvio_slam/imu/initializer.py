@@ -17,6 +17,9 @@ class VIOInitializer:
         self.static_max_rate = config.get('static_max_rate', .05)
         self.max_accel_std = config.get('static_max_accel_std', .10)
         self.gravity = config.get('gravity', 9.81)
+        self.condition_on_gravity = config.get('condition_on_gravity', False)
+        if not isinstance(self.condition_on_gravity, bool):
+            raise ValueError("condition_on_gravity must be boolean")
         for value in (self.static_duration, self.static_max_rate,
                       self.max_accel_std, self.gravity):
             if not np.isfinite(value) or value <= 0:
@@ -82,6 +85,9 @@ class VIOInitializer:
         roll = np.arctan2(y, z)
         pitch = np.arctan2(-x, np.hypot(y, z))
         rotation = exp_map(np.array([0., pitch, 0.])) @ exp_map(np.array([roll, 0., 0.]))
-        return dict(q_GI=rot_to_quat(rotation), p_GI=np.zeros(3), v_GI=np.zeros(3),
-                    b_g=self._gyro.copy(), b_a=np.zeros(3), scale=None,
-                    gyro_average_s=self._static_time, gyro_average_age_s=self._bias_age)
+        state = dict(q_GI=rot_to_quat(rotation), p_GI=np.zeros(3), v_GI=np.zeros(3),
+                     b_g=self._gyro.copy(), b_a=np.zeros(3), scale=None,
+                     gyro_average_s=self._static_time, gyro_average_age_s=self._bias_age)
+        if self.condition_on_gravity:
+            state['stationary_specific_force'] = self._accel.copy()
+        return state

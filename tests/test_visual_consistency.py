@@ -231,3 +231,35 @@ def test_projected_track_is_invariant_to_global_translation_and_yaw():
         gauge[j+3:j+6, 3] = np.cross(up, cam.p_GC)
         gauge[j+3:j+6, :3] = np.eye(3)
     np.testing.assert_allclose(h @ gauge, 0., atol=1e-10)
+
+
+def test_static_gravity_posterior_matches_simulated_tilt_and_bias():
+    from openvio_slam.utils.so3 import hat
+    # Brownian bias sampled at midpoints plus independent white noise.
+    rng = np.random.default_rng(45)
+    n = np.array([2., -1., 2.]) / 3
+    samples, t, age, sigma, walk = 50000, 3., .5, .085, .012
+    f = make_filter(accel_noise=sigma, accel_bias_walk=walk)
+    prior = f.state.P[12, 12]
+    b = rng.normal(size=(samples, 3)) * np.sqrt(prior)
+    average = np.zeros_like(b)
+    for _ in range(60):
+        step = rng.normal(size=b.shape) * (walk * np.sqrt(t / 60))
+        average += (b + step * .5) / 60
+        b += step
+    b += rng.normal(size=b.shape) * (walk * np.sqrt(age))
+    average += rng.normal(size=b.shape) * (sigma / np.sqrt(t))
+    innovation = average @ n
+    gain = np.mean(b * innovation[:, None], axis=0) / np.mean(innovation**2)
+    db = b - innovation[:, None] * gain
+    theta = np.cross(n, average) / 9.81
+    f._condition_on_gravity(n * 9.96, t, age)
+    p = f.state.P
+    np.testing.assert_allclose(f.state.b_a, gain * .15, atol=.002)
+    simulated = np.cov(np.c_[theta, db].T)
+    tangent = -hat(n) @ hat(n)
+    block = np.block([[tangent @ p[:3, :3] @ tangent, p[:3, 12:15]],
+                      [p[12:15, :3], p[12:15, 12:15]]])
+    scale = np.sqrt(np.diag(simulated))
+    assert np.max(np.abs((block - simulated) / np.outer(scale, scale))) < .03
+    assert np.linalg.eigvalsh(p).min() > 0

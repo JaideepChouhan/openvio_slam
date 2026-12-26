@@ -228,6 +228,7 @@ class OpenVIOSLAMNode(Node):
                 'static_init_duration': it.get('static_init_duration', 2.0),
                 'static_max_rate': it.get('static_max_rate', .05),
                 'min_parallax_deg':     it.get('min_parallax_deg', 1.5),  # relaxed
+                'condition_on_gravity':  it.get('condition_on_gravity', False),
                 'static_max_accel_std': it.get('static_max_accel_std', .10),
                 'gravity':              im.get('gravity', 9.81),
             },

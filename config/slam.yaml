@@ -48,6 +48,7 @@ init:
   static_max_rate:          0.05   # rad/s, restart the stationary window above this rate
   min_parallax_deg:         2.0
   static_max_accel_std:     0.10   # root sum of axis variances, m/s²
+  condition_on_gravity:     false  # experimental radial bias and tilt covariance update
   min_pnp_inliers:          20
 
 loop_closure:
