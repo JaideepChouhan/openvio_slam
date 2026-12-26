@@ -65,6 +65,7 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from openvio_slam.imu.sample_clock import SampleClock
 import serial
 import struct
+import math
 import threading
 import time
 from functools import reduce
@@ -120,6 +121,10 @@ class IMUPublisherNode(Node):
         self._accel_scale = float(self.get_parameter('accel_scale').value)
         self._retry_sec  = self.get_parameter('port_retry_sec').value
 
+        if not math.isfinite(self._retry_sec) or self._retry_sec <= 0:
+            raise ValueError('port_retry_sec must be positive and finite')
+        self._next_open = 0.
+
         # Covariance diagonals: σ² = noise_density² × sample_rate
         sg2 = (self._gyro_noise  ** 2) * self._rate
         sa2 = (self._accel_noise ** 2) * self._rate
@@ -157,7 +162,7 @@ class IMUPublisherNode(Node):
         self._pkt_bad    = 0   # bad checksum
         self._mpu_retries = self._mpu_restarts = self._bad_events = 0
         self._last_fault = 'none'
-        self._last_recv  = time.time()
+        self._last_recv  = time.monotonic()
         self._last_arduino_ts = 0
         self._diag_start = time.monotonic()
         self._diag_count = 0
@@ -186,25 +191,25 @@ class IMUPublisherNode(Node):
                 self._ser = serial.Serial(
                     self._port, self._baud, timeout=0.01)
             self._rx_buf.clear()
+            self._last_recv = time.monotonic()
             self._sample_clock = SampleClock(self._baud, PKT_LEN)
             self.get_logger().info(f"✅ Serial opened: {self._port}")
-        except serial.SerialException as e:
+        except OSError as e:
             self.get_logger().error(
                 f"Cannot open {self._port}: {e}\n"
                 f"  Check: ls /dev/ttyUSB* /dev/ttyACM*\n"
-                f"  Fix:   sudo usermod -aG dialout $USER && newgrp dialout\n"
                 f"  Retrying in {self._retry_sec}s…")
             self._ser = None
-            self.create_timer(self._retry_sec, self._retry_open_once)
-
-    def _retry_open_once(self):
-        if self._ser is None:
-            self._try_open_port()
+            self._next_open = time.monotonic() + self._retry_sec
 
     # ── Read timer ────────────────────────────────────────────────────────────
 
     def _read_timer_cb(self):
+        # Reuse the read timer. Creating a periodic timer for each failed
+        # attempt doubles the number of reconnect callbacks every interval.
         if self._ser is None:
+            if time.monotonic() >= self._next_open:
+                self._try_open_port()
             return
 
         # Non-blocking read: grab all available bytes
@@ -214,7 +219,7 @@ class IMUPublisherNode(Node):
                 if n > 0:
                     chunk = self._ser.read(n)
                     self._rx_buf.extend(chunk)
-        except serial.SerialException as e:
+        except OSError as e:
             self.get_logger().error(
                 f"Serial read error: {e}. Closing and retrying…")
             with self._ser_lock:
@@ -223,14 +228,14 @@ class IMUPublisherNode(Node):
                 except Exception:
                     pass
                 self._ser = None
-            self.create_timer(self._retry_sec, self._retry_open_once)
+            self._next_open = time.monotonic() + self._retry_sec
             return
 
         # Parse all complete packets in buffer
         self._process_buffer()
 
         # Warn if silent for >150 ms (15 nominal sample periods)
-        if time.time() - self._last_recv > 0.15:
+        if time.monotonic() - self._last_recv > 0.15:
             self.get_logger().warn(
                 "No valid IMU packet for >150ms. "
                 "Check Arduino firmware and serial port.",
@@ -290,7 +295,7 @@ class IMUPublisherNode(Node):
             result = self._parse_packet(pkt)
             if result is not None:
                 packets.append((self._last_arduino_ts, result))
-                self._last_recv = time.time()
+                self._last_recv = time.monotonic()
                 self._pkt_total += 1
 
             del self._rx_buf[:PKT_LEN]
@@ -389,7 +394,7 @@ class IMUPublisherNode(Node):
             if self._ser and self._ser.is_open:
                 try:
                     self._ser.write(cmd.encode())
-                except serial.SerialException as e:
+                except OSError as e:
                     self.get_logger().error(
                         f"Motor send error: {e}", throttle_duration_sec=2.0)
 
@@ -407,7 +412,7 @@ class IMUPublisherNode(Node):
             if self._ser and self._ser.is_open:
                 try:
                     self._ser.write(b"CAL\n")
-                except serial.SerialException as e:
+                except OSError as e:
                     self.get_logger().error(f"Calibration send error: {e}")
 
     # ── Diagnostics ───────────────────────────────────────────────────────────

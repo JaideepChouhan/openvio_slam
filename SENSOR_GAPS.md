@@ -272,3 +272,34 @@ The first trial ended after 43.39 s and 4,323 samples. The maximum interval
 was 11.1 ms but only 5.13 s of motion was recorded, with zero retry events.
 The kernel logged a CH341 USB disconnect at 09:33:20. This interrupted
 trial cannot establish a fix for the earlier sensor gaps.
+
+### Iteration 2 — stop runaway retries after a USB disconnect
+
+The later USB disconnect revealed a separate laptop-side failure.
+On Linux, querying pyserial's in_waiting can raise OSError when a port
+disappears. The driver caught only the narrower SerialException. The
+publisher process was replaced after unplugging. While the device was
+missing each failed open created an additional repeating ROS timer.
+Existing timers continued to run. The replacement process logged
+1,285,388 failed opens in about 3 h 22 min. Its log occupied 370,191,993
+bytes. The log alone does not establish what physically disconnected USB.
+
+The driver now handles OS I/O failures and schedules one monotonic deadline
+checked by the existing reader. On reopening it clears parser bytes and
+starts a new sample clock. Retry cost stays bounded even if USB never
+returns. Diagnostics continue to run while offline.
+
+With ROS sourced, run `ROS_DOMAIN_ID=89 python3 tools/benchmark_imu_reconnect.py`
+from the checkout root. The probe runs the real ROS executor with a
+nonexistent port in a temporary directory. Compare the same harness on
+6b8d441 and this revision. Use an isolated domain for the test.
+
+| 18.5 s, three-second retry | Open attempts | Live timers | CPU s |
+|---|---:|---:|---:|
+| Before | 64 | 66 | 2.71 |
+| After | 7 | 2 | 2.50 |
+
+The first attempt is immediate. The change is about bounding resource use
+over time. CPU seconds are single runs. A separate pseudo-terminal test
+closes the simulated USB endpoint mid-packet, reconnects at a different
+tick and checks for clean parsing with only two timers.
