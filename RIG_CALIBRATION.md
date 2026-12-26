@@ -412,3 +412,59 @@ rotation residual was 0.61°. Estimated gravity was 9.38 m/s², outside
 the solver's ±0.35 m/s² tolerance around 9.81. Refitting the lens on that
 bag gave −44.29 ms and 9.38 m/s². Keep it as a control. A small image
 residual alone cannot validate the distance between the two sensors.
+
+## 7. Two new fixed-target motion recordings
+
+The laptop and board stayed fixed. Only the chassis, IMU and mounted phone
+moved. The operator alternated turns, nods, rolls and small translations
+in the first run, then repeated the axes in separate groups after reconnecting
+the phone. Each capture used a 7 s rolling buffer followed by 66 s from
+the motion trigger. The first seconds were supported at rest for initialization.
+We did not require steady hands while moving.
+
+| Measurement | First | Repeat |
+|---|---:|---:|
+| Recorded IMU samples | 7,272 | 7,273 |
+| Longest IMU header interval | 11.1 ms | 11.1 ms |
+| Full checkerboards / decoded images | 1,615 / 1,616 | 1,785 / 1,785 |
+| Median / max image interval | 40.5 / 906.2 ms | 40.2 / 119.3 ms |
+| Images within recorded IMU span | 1,615 | 1,785 |
+| Time above 0.1 rad/s | 18.45 s | 30.36 s |
+| Accepted PnP poses | 1,601 | 1,727 |
+| P95 reprojection error | 0.313 px | 0.411 px |
+| Rotating image pairs / active translation windows | 335 / 195 | 599 / 437 |
+| Signed correction added to image time | −72.04 ms | −45.76 ms |
+| Camera center in IMU axes, mm | (−42, 53, 75) | (−78, 36, 88) |
+| Fitted gravity, m/s² | 9.295 | 9.308 |
+
+A phone call interrupted the first stream after motion. The last gyro speed
+over 0.1 rad/s occurred at 62.24 s. Cutting both streams at 65 s left the
+same 335 rotation pairs, 195 translation windows, time estimate and lever
+arm. The later interruption filled the live IMU queue. VIO reset once on
+reconnection and initialized before the repeat. All eight matched phone
+and decoded samples after reconnect had 48 corners and identical pixels.
+
+### Hold the first solution fixed
+
+With the recorded lens model, training on the first run and evaluating the
+repeat gave a 0.625° median relative rotation residual. Median velocity-change
+error fell from 0.03277 m/s with the placeholder and 0.02968 m/s with zero
+lever arm to 0.02601 m/s with the fitted arm. However, independently fitting
+the repeat changed the rotation by **5.64°**, timing by **26.28 ms** and
+camera center by **41.84 mm**. All exceeded the existing limits of 3°,
+12 ms and 25 mm. Both gravity estimates also failed. No profile was installed.
+
+Three offline checks examined sensitivity.
+
+* Refitting the lens on the first run only brought the discrepancies to
+  3.22°, 27.13 ms and 34.78 mm. Better corner reprojection still left
+  all three checks failing.
+* Applying the [static sphere model](IMU_CALIBRATION.md) to both IMU
+  arrays before fitting brought gravity to 9.960 and 9.969 m/s². The
+  camera centers still differed by 41.81 mm. The rotation and timing
+  estimates use the gyro, so this correction cannot change them.
+* With the first-run lens refit, increasing the rotation pair spacing
+  from 0.28 to 0.60, 1.00 and 1.50 s gave rotation differences of
+  1.26°, 1.34° and 1.36° respectively. Even at 1.50 s the offsets
+  differed by 14.27 ms. These are exploratory checks on the same data.
+  We kept the original solver settings and acceptance limits.
