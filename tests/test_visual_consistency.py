@@ -73,7 +73,7 @@ def test_static_bias_restarts_on_constant_yaw_and_uses_elapsed_time():
     init.add_imu_measurement([0., 0., .03], stationary, .75)
     for i in range(10):
         init.add_imu_measurement([0., 0., .04], stationary, .05)
-        init.add_visual_frame(i*.05, np.eye(3), np.zeros(3))
+    init.confirm_stationary(True)
     f = make_filter(gyro_noise=.005, gyro_bias_walk=.001)
     f.initialize_from(init.get_initial_state())
     np.testing.assert_allclose(f.state.b_g, [0., 0., .025])

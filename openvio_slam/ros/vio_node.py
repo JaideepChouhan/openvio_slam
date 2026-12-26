@@ -39,7 +39,6 @@ from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
 from openvio_slam.constraints.planar import PlanarConstraint
-from openvio_slam.utils.quaternion import rot_to_quat, quat_to_rot
 
 class OpenVIOSLAMNode(Node):
 
@@ -57,9 +56,7 @@ class OpenVIOSLAMNode(Node):
         self._frame_id = 0
         self._lock = threading.Lock()
 
-        # Visual odometry accumulators (init phase only)
-        self._R_vis = np.eye(3)
-        self._p_vis = np.zeros(3)
+        self._anchor_generation = None
         self._prev_kps = None
 
         # Map point storage – numpy ring buffer for zero‑copy publishing
@@ -116,7 +113,6 @@ class OpenVIOSLAMNode(Node):
 
         self._frame_times = deque(maxlen=50)
         self._n_imu = 0
-        self._init_accel_buffer = []  # for gravity alignment during static init
 
         # Real IMU dt tracking (replaces the old fixed dt=0.005 assumption)
         self._timeline = ImuTimeline()
@@ -232,7 +228,8 @@ class OpenVIOSLAMNode(Node):
                 'static_init_duration': it.get('static_init_duration', 2.0),
                 'static_max_rate': it.get('static_max_rate', .05),
                 'min_parallax_deg':     it.get('min_parallax_deg', 1.5),  # relaxed
-                'min_imu_excitation':   it.get('min_imu_excitation', 0.1),
+                'static_max_accel_std': it.get('static_max_accel_std', .10),
+                'gravity':              im.get('gravity', 9.81),
             },
             'map': {
                 'max_map_points':  ma.get('max_map_points', 8000),
@@ -315,7 +312,7 @@ class OpenVIOSLAMNode(Node):
         self.get_logger().info(
             f"✅ Camera initialised: {cam_config['width']}×{cam_config['height']} "
             f"fx={cam_config['fx']:.1f} fy={cam_config['fy']:.1f}")
-        self.get_logger().info("Hold robot stationary for 2s for gyro bias init...")
+        self.get_logger().info("Hold robot stationary with a fixed textured view for initialization.")
 
     def _imu_callback(self, msg: Imu):
         if not self._camera_ready:
@@ -345,9 +342,8 @@ class OpenVIOSLAMNode(Node):
         self._initialized = False
         self._frame_id = 0
         self._prev_img = self._prev_kps = None
-        self._R_vis, self._p_vis = np.eye(3), np.zeros(3)
+        self._anchor_generation = None
         self._initializer = VIOInitializer(self._config['init'])
-        self._init_accel_buffer.clear()
         self._zupt = ZUPTDetector(self._config['constraints'])
         self._visual_flow_valid = self._last_zupt_applied = False
         self._path.poses.clear()
@@ -393,10 +389,6 @@ class OpenVIOSLAMNode(Node):
         if not self._initialized:
             if not physical_dt:
                 return
-            # store accel for gravity alignment
-            self._init_accel_buffer.append(accel.copy())
-            if len(self._init_accel_buffer) > 200:
-                self._init_accel_buffer.pop(0)
             self._initializer.add_imu_measurement(gyro, accel, physical_dt)
             return
 
@@ -544,130 +536,40 @@ class OpenVIOSLAMNode(Node):
 
     # ── Initialisation logic ────────────────────────────────────────────────
     def _process_frame_init(self, stamp, gray: np.ndarray):
-        if self._prev_img is None:
-            pts, _ = self._orb.detect_and_describe(gray)
-            self._prev_kps = pts if len(pts) > 0 else np.zeros((0, 2), dtype=np.float32)
-            self._prev_img = gray.copy()
-            self._initializer.add_visual_frame(
-                float(stamp.sec) + stamp.nanosec * 1e-9,
-                self._R_vis.copy(), self._p_vis.copy())
+        init = self._initializer
+        if not init.ready:
             return
-
-        prev_matched = np.zeros((0, 2), dtype=np.float32)
-        curr_matched = np.zeros((0, 2), dtype=np.float32)
-        if self._prev_kps is not None and len(self._prev_kps) >= 8:
-            pts_curr, valid = self._klt.track(self._prev_img, gray, self._prev_kps)
-            prev_matched = self._prev_kps[valid]
-            curr_matched = pts_curr[valid]
-
-        if len(prev_matched) >= 8:
-            K = self._camera_model.K
-            try:
-                E, inlier_mask = cv2.findEssentialMat(
-                    prev_matched, curr_matched, K, cv2.RANSAC, 0.999, 2.0)
-                if E is not None and inlier_mask is not None:
-                    inlier_mask = inlier_mask.ravel().astype(bool)
-                    if inlier_mask.sum() >= 8:
-                        _, R_rel, t_rel, _ = cv2.recoverPose(
-                            E, prev_matched[inlier_mask], curr_matched[inlier_mask], K)
-                        self._R_vis = self._R_vis @ R_rel
-                        self._p_vis = self._p_vis + self._R_vis @ t_rel.flatten()
-            except Exception as e:
-                self.get_logger().warn(f"Init pose estimation: {e}", throttle_duration_sec=1.0)
-
-        # Refresh keypoint pool
-        new_pts, _ = self._orb.detect_and_describe(gray)
-        if len(curr_matched) > 0 and len(new_pts) > 0:
-            self._prev_kps = np.vstack([curr_matched, new_pts])
-        elif len(curr_matched) > 0:
-            self._prev_kps = curr_matched
-        elif len(new_pts) > 0:
-            self._prev_kps = new_pts
-        else:
-            self._prev_kps = np.zeros((0, 2), dtype=np.float32)
-
-        max_pts = self._config['frontend']['n_features']
-        if len(self._prev_kps) > max_pts:
-            self._prev_kps = self._prev_kps[:max_pts]
-
-        self._prev_img = gray.copy()
-
-        self._initializer.add_visual_frame(
-            float(stamp.sec) + stamp.nanosec * 1e-9,
-            self._R_vis.copy(), self._p_vis.copy())
-
-        if self._initializer.is_initialized():
-            self._apply_initialization()
-
-    def _apply_initialization(self):
-        init_state = self._initializer.get_initial_state()
+        # Check recent motion after the inertial window. A phone can change
+        # exposure, focus or stabilization while the IMU remains stationary.
+        now_ns = stamp.sec * 10**9 + stamp.nanosec
+        if self._anchor_generation != init.generation:
+            self._prev_kps, _ = self._orb.detect_and_describe(gray)
+            self._prev_img = gray.copy()
+            self._anchor_generation = init.generation
+            self._anchor_ns = now_ns
+            return
+        if now_ns - self._anchor_ns < 500_000_000:
+            return
+        stationary = False
+        if self._prev_kps is not None and len(self._prev_kps) >= self._zupt_min_features:
+            pts, valid = self._klt.track(self._prev_img, gray, self._prev_kps)
+            if np.count_nonzero(valid) >= self._zupt_min_features:
+                shifts = np.linalg.norm(pts[valid] - self._prev_kps[valid], axis=1)
+                stationary = np.median(shifts) < self._zupt_visual_flow_thresh
+        self._anchor_generation = None
+        self._prev_img = self._prev_kps = None
+        if not stationary:
+            self.get_logger().warn("Startup needs a still, textured view. Rechecking camera.",
+                                   throttle_duration_sec=3.)
+            return
+        init.confirm_stationary(True)
+        initial = init.get_initial_state()
         with self._lock:
-            self._msckf.initialize_from(init_state)
-
-        # Align gravity before setting origin (ensures correct orientation)
-        self._align_gravity_with_buffer()
-
-        # Force starting at origin and stationary
-        with self._lock:
-            self._msckf.state.p_GI = np.zeros(3)
-            self._msckf.state.v_GI = np.zeros(3)
-
+            self._msckf.initialize_from(initial)
         self._initialized = True
         self.get_logger().info(
-            f"✅ VIO initialised at origin. Scale={init_state['scale']:.3f} "
-            f"|v|={np.linalg.norm(init_state['v_GI']):.2f} m/s")
-
-    def _align_gravity_with_buffer(self):
-        """Rotate the state so the measured gravity direction aligns with
-        world +Z (up).
-
-        Convention:
-          - Accelerometer at rest measures the *reaction* to gravity, so a
-            level IMU reads +Z in its own frame.
-          - q_GI stores the body-to-world rotation (i.e. R_GI @ v_body = v_world).
-          - We therefore want R_GI @ gravity_dir_body = [0, 0, +1].
-        """
-        if len(self._init_accel_buffer) < 10:
-            self.get_logger().warn("Not enough static IMU samples; skipping gravity alignment.")
-            return
-
-        mean_accel = np.mean(np.array(self._init_accel_buffer), axis=0)
-        g = np.linalg.norm(mean_accel)
-        if g < 1e-3:
-            return
-
-        gravity_dir = mean_accel / g                 # unit vector, body frame
-        world_up    = np.array([0.0, 0.0, 1.0])      # world +Z
-
-        v = np.cross(gravity_dir, world_up)
-        s = np.linalg.norm(v)
-        c = float(np.dot(gravity_dir, world_up))
-
-        if s > 1e-6:
-            vx = np.array([[0, -v[2], v[1]],
-                           [v[2], 0, -v[0]],
-                           [-v[1], v[0], 0]])
-            R = np.eye(3) + vx + (vx @ vx) * ((1 - c) / (s * s))
-        elif c > 0:
-            R = np.eye(3)                            # already aligned
-        else:
-            R = np.eye(3)                            # opposite — leave alone
-            R[2, 2] = -1.0
-
-        # Replace the state orientation. R is already the full body→world
-        # rotation that maps the measured gravity direction to world up.
-        # Composing it with the current orientation (which the initializer
-        # set from the same accelerometer data) would double-apply the tilt.
-        self._msckf.state.q_GI = rot_to_quat(R)
-
-        # Diagnostic — angle should be < 10° for a level robot
-        import math as _m
-        trace = R[0, 0] + R[1, 1] + R[2, 2]
-        angle_deg = _m.degrees(_m.acos(max(-1.0, min(1.0, (trace - 1) / 2))))
-        self.get_logger().info(
-            f"Gravity aligned using {len(self._init_accel_buffer)} static samples. "
-            f"|accel|={g:.3f} m/s², alignment angle={angle_deg:.2f}°, "
-            f"R_align diag=({R[0,0]:.3f}, {R[1,1]:.3f}, {R[2,2]:.3f})")
+            f"Static VIO initialized after {initial['gyro_average_s']:.3f}s. "
+            "Yaw is relative. Monocular motion scale is unobserved.")
 
     # ── Triangulation ───────────────────────────────────────────────────────
     def _triangulate_and_store(self, marginalized_features: list, cam_window: list):

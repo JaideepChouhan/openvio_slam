@@ -166,7 +166,7 @@ openvio_slam/
 │   │   └── quaternion.py            Hamilton quaternion operations
 │   ├── imu/
 │   │   ├── preintegrator.py         RK4 pre-integration + bias Jacobians
-│   │   ├── initializer.py           Static bias init + scale alignment
+│   │   ├── initializer.py           Stationary tilt and gyro bias
 │   │   └── imu_publisher_node.py    Arduino serial → /imu + /imu/mag ← NEW
 │   ├── frontend/
 │   │   ├── undistortion.py          Pinhole camera + undistortion
@@ -255,6 +255,11 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 
 ## Expected startup sequence
 
+Rest the robot on a stable surface facing a fixed, textured scene. Wait for
+the initialization message before driving. The default inertial window takes
+three seconds and the camera check adds at least half a second. See the
+[IMU calibration and startup experiments](IMU_CALIBRATION.md).
+
 ```
 [rosbridge]         Rosbridge WebSocket server started on port 9090
 [slam_bridge]       SLAM Bridge Node ready — Publishing: /image /camera_info
@@ -263,11 +268,11 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 [imu_publisher]     IMU Publisher ready (9-DOF, 43-byte packets) @ 100 Hz
 [openvio_slam]      ✅ Extrinsic loaded: p_IC=[0.110, -0.013, 0.146]
 [openvio_slam]      ✅ Camera initialized: fx=518.5, 640×480
-[openvio_slam]      Hold robot stationary 2 seconds for gyro bias init...
+[openvio_slam]      Hold robot stationary with a fixed textured view for initialization.
 [web_controller]    HTTP server: http://0.0.0.0:8080
 [web_controller]    WebSocket:   ws://0.0.0.0:8765
-# --- hold robot still for 2 seconds ---
-[openvio_slam]      ✅ VIO initialized! Scale=1.000, |v|=0.008 m/s
+# --- wait for visual confirmation ---
+[openvio_slam]      Static VIO initialized after 3.000s. Yaw is relative. Monocular motion scale is unobserved.
 [openvio_slam]      Frames:50 | Avg:24ms | Feats:276 | MapPts:0  | ZUPT:no
 [openvio_slam]      Frames:100| Avg:25ms | Feats:263 | MapPts:47 | ZUPT:no
 [openvio_slam]      ✦ +12 pts → total: 47
