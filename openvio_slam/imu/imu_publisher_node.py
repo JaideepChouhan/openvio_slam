@@ -462,8 +462,12 @@ class IMUPublisherNode(Node):
 
 
 def main(args=None):
+    from openvio_slam.utils.local_transport import prepare_local_transport
+    loopback = prepare_local_transport()
     rclpy.init(args=args)
     node = IMUPublisherNode()
+    if loopback:
+        node.get_logger().info('IMU transport profile: Fast DDS UDPv4 loopback')
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

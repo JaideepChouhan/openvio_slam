@@ -840,8 +840,12 @@ def main(args=None):
     if cv_threads < 1:
         raise ValueError("OPENVIO_CV_THREADS must be positive")
     cv2.setNumThreads(cv_threads)
+    from openvio_slam.utils.local_transport import prepare_local_transport
+    local = prepare_local_transport(camera=True)
     rclpy.init(args=args)
     node = OpenVIOSLAMNode()
+    if local:
+        node.get_logger().info('VIO transport profile: Fast DDS local shared memory and UDPv4')
     node.get_logger().info(
         f"OpenBLAS thread setting={os.environ.get('OPENBLAS_NUM_THREADS', 'auto')}, "
         f"OpenCV threads={cv2.getNumThreads()}")

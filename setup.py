@@ -10,7 +10,10 @@ setup(
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/launch', ['launch/openvio_slam.launch.py']),
-        ('share/' + package_name + '/config', ['config/slam.yaml', 'config/extrinsic.yaml']),
+        ('share/' + package_name + '/config', [
+            'config/slam.yaml', 'config/extrinsic.yaml',
+            'config/imu_loopback.xml', 'config/vio_loopback.xml',
+        ]),
     ],
     install_requires=['numpy', 'scipy', 'opencv-python', 'pyserial', 'psutil', 'websockets'],
     entry_points={

@@ -383,3 +383,125 @@ that opens the robot port was excluded.
   header times with `python3 tools/trace_sensor_gaps.py --seconds 60`.
   A healthy stream can still arrive late. A queue overflow while images
   stall does not by itself imply a missing controller packet.
+
+## Host latency | 26 December 2026
+
+**Fast DDS paused during shared-memory discovery.** The earlier 343.46 ms
+callback gap had continuous sensor timestamps. We reproduced that signature
+on the stationary rig and traced the delay through the host. This is a
+separate failure mode from the Uno recovery pauses above.
+
+### Where the time went
+
+On Ubuntu 24.04, ROS 2 Jazzy, rmw_fastrtps_cpp and Fast DDS 2.14.7,
+we logged each message's header, DDS source and receipt timestamps,
+callback time and publication sequence. In a 115 s run, consecutive IMU
+samples 55122 and 55123 had 9.9 ms between headers and DDS source times,
+341.7 ms between DDS receipts and 342.3 ms between callbacks. The late
+sample spent 3.5 ms from header to DDS write, **331.8 ms inside the DDS
+interval**, then 0.9 ms waiting for Python dispatch. The next DDS write
+followed 336.7 ms later. Samples caught up in sequence.
+
+A 10 ms poll of the IMU main thread's Linux schedstat showed no change
+in CPU time, runnable wait or timeslices through the central 320 ms.
+The cgroup had no CPU quota or throttling. Another run reached 347.0 ms
+between callbacks. CPU contention can add jitter, but these observations
+pointed to a blocked thread.
+
+To isolate discovery, two 100 Hz reliable Imu publishers ran for 50 s on a
+private test topic with one persistent reader and ten short-lived readers.
+Both publishers ran under strace with syscall timing and stacks. On the
+default path, reader matching called SharedMemTransport::send, then
+push_discard and find_port. That thread requested a **333 ms sleep**
+(measured 333.117 ms), overlapping a 353.43 ms publish cycle on the other
+thread. With the shorter shared-memory check, the longest publish cycle was
+49.39 ms and the 333 ms sleep disappeared. This reproduces the mechanism.
+There was no stack trace of the original 343.46 ms event.
+
+### Live comparison
+
+We left the phone, dashboard, IMU and estimator running during each 54 s
+window. The v9 phone requested 30 FPS at 640×480 and delivered about 25 FPS.
+A persistent observer subscribed to IMU, odometry and diagnostics at depth
+200. Five seconds in, we started ten more observers in succession for
+2.7 s each to exercise discovery. The table uses the persistent observer
+only. Some short-lived readers exited before discovery completed.
+
+| Configuration | Max IMU DDS time | Max IMU callback gap | IMU age p99 | Max odometry callback gap | Odometry age p99 | IMU process CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 327.3 ms | 73.9 ms | 29.2 ms | 351.2 ms | 248.8 ms | 16.65% |
+| IMU publisher on loopback UDP | 318.7 ms | 329.9 ms | 26.6 ms | 368.6 ms | 251.3 ms | 17.71% |
+| Also move timing observers to UDP | 81.2 ms | 95.0 ms | 25.3 ms | 242.7 ms | 298.8 ms | 19.25% |
+| Also shorten VIO shared-memory check | 90.4 ms | 28.5 ms | 16.1 ms | 158.5 ms | 190.6 ms | 17.51% |
+
+Age measures header to callback. DDS time includes blocking after the DDS
+source timestamp. Callback gaps use a monotonic clock and omit the wait
+for the first sample. A late batch can therefore have high age and short
+gaps. The original joining readers saw up to 334.2 ms between IMU callbacks.
+Observer configuration itself matters. Changing the publisher alone left
+the reader vulnerable. The final configuration gave the best end-to-end
+age and callback spacing, though the preceding trial had lower peak DDS time.
+
+The persistent IMU observer saw 5,277 samples before and 5,102 after.
+Neither stream showed sequence breaks. Both had 11.1 ms maximum header
+spacing. Eight samples spent over 250 ms in DDS before, zero after.
+The final VIO log showed no sensor-gap reset during the window. Restarting
+the IMU driver and VIO between trials interrupted estimation and reset the
+local origin. These single stationary runs establish neither a worst-case
+bound nor accuracy in motion.
+
+### What ships and how to check it
+
+The [IMU profile](config/imu_loopback.xml) sends small messages over UDPv4
+on 127.0.0.1. The [VIO profile](config/vio_loopback.xml) retains shared
+memory for images and sets the port health check to 90 ms, down from the
+installed 1,000 ms default. This setting does not impose a delivery deadline.
+Both profiles restrict IP traffic to loopback. We verified loopback-only
+IMU sockets. Setting FASTDDS_BUILTIN_TRANSPORTS alone still left shared
+memory active on this Jazzy localhost setup.
+
+[Profile selection](openvio_slam/utils/local_transport.py) runs before ROS
+initialization in these two executables and the tracer. It requires local
+discovery (ROS_LOCALHOST_ONLY=1 or ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+on Jazzy with rmw_fastrtps_cpp. It preserves the ROS domain and skips
+custom transport profiles, discovery servers and static peers. Rebuild
+and source the workspace, then start the normal local pipeline. Check the
+two transport profile messages at startup. For the original behavior set
+OPENVIO_LOCAL_TRANSPORT=0 before starting both the pipeline and probes.
+
+From the repository root with the same ROS domain as the running pipeline,
+use this Bash check. The [tracer](tools/trace_sensor_gaps.py) uses the
+same subscriptions as the timing experiment. It retains timing data only.
+The short probes may report missing topics during discovery.
+
+```bash
+export ROS_LOCALHOST_ONLY=1
+logs=$(mktemp -d)
+python3 tools/trace_sensor_gaps.py --timing-only --seconds 54 > "$logs/main" &
+observer=$!
+sleep 5
+for i in {1..10}; do
+    python3 tools/trace_sensor_gaps.py --timing-only --seconds 2.7 > "$logs/join-$i" || echo "Check join $i"
+done
+wait "$observer"
+cat "$logs/main"
+```
+
+The stage breakdown assumes a shared system clock and DDS timestamp
+support. Interpret sequence breaks per single publisher. A separate 12 s
+smoke test measured 99.64 Hz IMU and 24.94 Hz odometry with no sequence
+breaks. A 10 s image-inclusive check saw one raw image sequence break
+at the observer and none on IMU or odometry. Copying images adds work.
+The Python suite passed 130 tests and the phone scheduler check passed.
+We excluded the serial protocol test that takes over the active USB port.
+
+### Raspberry Pi decision
+
+CPU here is process time divided by elapsed time, with one logical core
+equal to 100%. The IMU process cost rose 0.86 percentage points. VIO used
+56.9% of a core in the final run. There is no measured whole-system CPU
+saving. Queue sizes, feature limits, estimator math and voxel settings
+are unchanged. On the Pi, repeat the check under representative motion
+and image load. Watch for dropped images or slow readers failing the
+shorter health check. Use the opt-out for comparison. Residual odometry
+latency remains measurable, so revisit it if it affects tracking on target.
