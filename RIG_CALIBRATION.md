@@ -384,3 +384,31 @@ resets occurred without a matching serial timeout warning. Check both
 timestamp streams before assigning all resets to the Arduino.
 
 The follow-up [stationary sensor gap study](SENSOR_GAPS.md) traces the resets and tests recovery.
+
+## 6. Resume after the sensor and host fixes | 26 December 2026
+
+The operator measured 207 mm across nine squares. We use 23 mm pitch
+with 8×6 inner corners. The phone remained mounted and the target stayed
+fixed. A stationary [geometry check](tools/check_camera_geometry.py)
+found all 48 corners on 12 of 12 views. Decoding the phone JPEG reproduced
+the ROS pixels exactly on all 12. Horizontal and vertical steps measured
+21.67 and 21.53 px, with 1.3° row tilt. The v9 stream was upright.
+
+The 9 s preflight observed 640×480 images at 24.96 Hz, IMU at 99.63 Hz
+and odometry at 24.95 Hz. The longest IMU header interval was 11.1 ms.
+All observed streams had continuous DDS sequences. There was still host
+jitter, with a 273.54 ms maximum odometry callback interval. Fit against
+sensor header time. The Uno reported zero retries and zero full recoveries.
+
+### Historical control
+
+Keep the two December 24 gain failures excluded. The subsequent
+`rig_guard_20261224_105021` bag contains 8,667 IMU samples, 2,169 images
+and 31.49 s above 0.1 rad/s. A half-resolution board search with
+full-resolution refinement found 2,132 boards. With the recorded camera
+model and a provisional 23 mm pitch, 2,086 poses passed reprojection
+checks. The camera-to-IMU time correction was −43.55 ms and median
+rotation residual was 0.61°. Estimated gravity was 9.38 m/s², outside
+the solver's ±0.35 m/s² tolerance around 9.81. Refitting the lens on that
+bag gave −44.29 ms and 9.38 m/s². Keep it as a control. A small image
+residual alone cannot validate the distance between the two sensors.
