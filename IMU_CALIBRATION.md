@@ -106,3 +106,61 @@ The rotation command is for the turn and repeat bags. See the timing report
 for fit preparation. The replay harness also allowed empty candidate lists
 and optional FPS thinning locally. Neither option affected these four runs.
 The software suite passed 109 tests, excluding the serial hardware test.
+
+## 3. Supported hand holds and model selection
+
+Six orientations for fitting, four for checking. The robot rested on a
+support or was held by hand with the phone attached. The angles do not have
+to be exact. Each accepted hold contributes one mean vector. We rejected
+transitions and checked within-hold scatter, peak rate and sample gaps.
+The offline hand-hold rate limit is 0.10 rad/s. The startup limit remains
+stricter because startup must estimate gyro bias at rest.
+
+[Mean vectors and window quality](tests/data/imu_holds_20261226.csv)
+use seconds from the first IMU header. Scatter is the root sum of the
+three acceleration variances in m/s² and angular rate is in rad/s.
+The complete recording had four gaps of 275, 275, 378 and 275 ms. None
+crossed the selected windows. The diagnostic checksum counter stayed at
+zero. This does not establish the physical cause of the gaps.
+
+```bash
+python3 tools/fit_imu_holds.py tests/data/imu_holds_20261226.csv
+```
+
+Fit the residual ‖s ⊙ (a − b)‖ − g with g = 9.81 m/s². The Jacobian uses
+dimensionless offsets b/g and unitless gains. Each test pose is excluded
+from fitting. These checks share the same sensor and session.
+
+| Model | Fit RMS m/s² | Test RMS m/s² | Jacobian condition |
+|---|---:|---:|---:|
+| Original /imu | 0.08668 | 0.10844 | — |
+| Common gain | 0.08582 | 0.09782 | 1 |
+| Common gain and XYZ bias | 0.00578 | 0.00829 | 20 |
+| XYZ gains and XYZ bias | <0.00001 | 0.01114 | 512 |
+
+All Z components were positive. The six-parameter fit interpolates six
+poses and is very sensitive to small measurement changes. For a wider
+calibration, secure the sensor on a fixture and collect more independent
+directions including negative Z. The four-parameter model cuts held-out
+norm RMS by 92.4% within this session. It cannot verify the direction of
+gravity, motion scale, or camera alignment.
+
+### Test the corrections before adopting them
+
+Replay used the startup code from 503d37c. The sphere experiment applied
+`(a − [0.141228, 0.077769, 0.772646]) × 1.071323` once in the VIO
+callback to the incoming /imu acceleration. The radial experiment set
+the initial filter bias to `mean × (1 − g / ‖mean‖)` without changing
+its prior covariance. Both are offline experiments only.
+
+| Variant | Last 15 s displacement mm, 30 FPS | Turn RMS ° | Repeat RMS ° | Guard peak m |
+|---|---:|---:|---:|---:|
+| Stationary initializer alone | 9.05 | 1.0983 | 0.5866 | 0.488 |
+| Full radial correction | 1.21 | 1.0972 | 0.6203 | 0.821 |
+| Fitted sphere | 2.92 | 1.1002 | 0.6644 | 0.758 |
+
+On the repeat recording the sphere reduced peak distance from 1.281 m to
+0.400 m while rotation disagreement increased. Choosing the smallest
+trajectory would reward an estimator for suppressing motion. Leave the
+hardware constants out of the default pipeline. Scoring needs independent
+pose measurements before claiming improved trajectory accuracy.
