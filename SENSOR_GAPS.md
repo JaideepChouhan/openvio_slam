@@ -303,3 +303,83 @@ The first attempt is immediate. The change is about bounding resource use
 over time. CPU seconds are single runs. A separate pseudo-terminal test
 closes the simulated USB endpoint mid-packet, reconnects at a different
 tick and checks for clean parsing with only two timers.
+
+### Iteration 3 — motion trials after reconnecting the same Uno
+
+The motor supply remained disabled. The phone streamed 640×480 images
+at the 30 FPS setting. After visual startup, the operator repeated the
+supported lifts and side tilts and then a second sequence including pitch.
+No one deliberately disturbed the wiring. For each recording take the
+first and last samples above 0.05 rad/s and include two seconds on
+either side. Motion time counts samples above that threshold at nominal
+100 Hz. Hand motions vary, so compare exposure as well as gap counts.
+
+| Run | Window s | Motion s | Peak rad/s | IMU Hz | p99 ms | Max ms | Gaps >50 ms | VIO resets |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Original | 35.40 | 29.90 | 0.93 | 98.86 | 11.0 | 275.0 | 1 | 1 |
+| Updated, side tilts | 27.92 | 18.84 | 0.83 | 99.63 | 11.0 | 11.1 | 0 | 0 |
+| Updated, mixed tilts | 24.21 | 19.52 | 1.13 | 99.59 | 11.0 | 11.1 | 0 | 0 |
+
+Both new trials had zero firmware retries and zero checksum errors.
+We therefore cannot attribute their clean timing to the retry code.
+The laptop had restarted and the physical USB port changed from 1-3 to
+1-2 between sessions.
+
+The independent [gap tracer](tools/trace_sensor_gaps.py) observed up to
+343.46 ms between IMU callbacks during its 48 s run. Header spacing
+never exceeded 11.1 ms. The tracer saw 4,772 messages in order and
+a 16.8 ms p95 sample age. The odometry callback interval reached
+638.9 ms. A transport or scheduling delay still matters to real-time
+control even if every IMU sample is eventually available. Separately,
+while reconnecting the phone **before** the motion trials, image
+consumption stalled and VIO reset on an IMU queue overflow. The passive
+IMU recorder continued to see ordinary sample intervals during that event.
+
+### Iteration 4 — controlled missed reads on the actual Uno
+
+The ordinary runs did not exercise the retry path. To isolate its cost,
+a temporary bench build removed motor command parsing and held PWM outputs
+low. After testing that build with the native bus harness, we ran it on
+the same stationary Uno with motor power disabled. At 12, 18, 24, 30, 36,
+42, 48 and 54 seconds of controller uptime, skip exactly one scheduled MPU
+read, delay 3 ms and simulate error 5. The first three events invoke the
+old full recovery directly. The last five run the new checked retry.
+Sensor probes, fresh reads, USB transmission, ROS timestamps and VIO are
+real. This models a missed read and timeout cost, without disturbing the
+physical bus. The shipping sketch has no scheduled faults.
+
+| Response to the same injected failure | Measured IMU intervals, ms | Median ms | VIO resets |
+|---|---|---:|---:|
+| Immediate full reinitialization | 275.0, 275.0, 274.9 | 275 | 3 of 3 |
+| Checked retry | 21.0, 22.0, 21.0, 21.0, 22.0 | 21 | 0 of 5 |
+
+Median sample interval during a fault fell by **92.4%**. All five events
+reported first=5 (injected), retry=0, who=70, power=01, gyro=18, accel=10
+(register bytes in hex). No recovery event failed checksum validation.
+The old path reproduced the characteristic 275 ms pause. A persistent
+failure still needs full recovery. The original four events had no fault
+codes, so neither the trigger nor the extra delay in the 378 ms case is
+proven. An intermittent connector, supply problem or bus fault remains
+possible. No physical wiring was changed as part of this experiment.
+
+Both firmware changes intentionally interrupted the stream and reset VIO.
+Those two restart intervals were outside the eight trials. The sample
+checksum counter rose by one at firmware restoration and remained stable.
+The normal 10,708-byte application was read-back verified and matched a
+fresh build from Git. VIO initialized again. The next 3,621 samples ran
+at 99.61 Hz with an 11.1 ms maximum interval. Both native C++ harnesses,
+the phone scheduler and 117 Python tests passed. The serial protocol test
+that opens the robot port was excluded.
+
+### Diagnosing a future event
+
+* A rising mpu_retry_ok with continuous VIO identifies a transient event
+  that passed the retry checks. Record mpu_last_fault before another event.
+* A rising mpu_full_recovery means the second check failed. Inspect the
+  identity, power and range bytes. FF can mean an unread register.
+* A kernel USB disconnect with no controller event requires checking the
+  USB path separately. Check the driver connection and device name.
+* If only callback intervals stretch, compare image, odometry and IMU
+  header times with `python3 tools/trace_sensor_gaps.py --seconds 60`.
+  A healthy stream can still arrive late. A queue overflow while images
+  stall does not by itself imply a missing controller packet.

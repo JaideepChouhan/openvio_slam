@@ -263,8 +263,11 @@ arduino-cli compile --fqbn arduino:avr:uno robot_controller
 The simulated bus tests cover short transfers, NACKs, missing bytes, all
 zeros, all ones, loss of either range and a return to valid data. The
 installed Uno program differed from the repository sketch. We saved a local
-backup of its 32 KiB flash and 1 KiB EEPROM before the operator-approved
-upload with motor power off. The new image uses the repository's 43-byte
+backup of its 32 KiB flash before the operator-approved upload with
+motor power off. A later check found that the requested EEPROM read
+returned the first 1 KiB of flash. The December 24 EEPROM file is
+invalid. See the [December 26 recovery study](SENSOR_GAPS.md) for the
+subsequent verified read-only EEPROM backup. The new image uses the repository's 43-byte
 stream, ASCII motor commands and CAL. The previous binary command extensions
 are absent. No motor operation was tested. The uploader verified all 10,296
 bytes of the new application. On restart the IMU provided about 100 Hz,
