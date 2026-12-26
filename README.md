@@ -8,7 +8,7 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge)](LICENSE)
 [![CPU Only](https://img.shields.io/badge/CPU%20Only-No%20GPU-f97316?style=for-the-badge)]()
-[![Pi 5 Ready](https://img.shields.io/badge/Raspberry%20Pi-5%20Ready-A22846?style=for-the-badge&logo=raspberry-pi&logoColor=white)]()
+[![Pi 5 Target](https://img.shields.io/badge/Raspberry%20Pi-5%20Target-A22846?style=for-the-badge&logo=raspberry-pi&logoColor=white)]()
 
 <br/>
 
@@ -285,10 +285,14 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 
 The optional `camera_time_offset_ms` launch argument adds a measured correction to the image timestamp inside VIO. It defaults to zero. Our two hand-rotation recordings supported roughly −50 ms for this phone and capture path. Repeat the [calibration and independent replay](TIMESTAMP_SYNC.md#6-measure-residual-delay-from-hand-rotations) after changing hardware or browser timing. Metric trajectory accuracy remains unverified.
 
+[Live pipeline CPU and memory audit for Raspberry Pi deployment](PI_COMPUTE_BUDGET.md) · [IMU and camera gap experiments](SENSOR_GAPS.md)
+
 [Optimization log and replay instructions](OPTIMIZATION_LOG.md) · [Benchmark tool](tools/benchmark_vio.py)
 
 **[Computation report — why a 100 Hz IMU fell behind](COMPUTATION_REPORT.md)**
 On an i7-8650U laptop, limiting OpenBLAS to one thread brought the live estimator back to about 100 IMU callbacks per second. The report walks through the measurements, a controlled replay and the limits of the experiment. The initial experiment used a temporary setting. The current launcher defaults to one thread per native pool for VIO. The [optimization log](OPTIMIZATION_LOG.md) tracks the permanent changes and separate synthetic motion test. The stationary experiment was separate from the trajectory benchmarks below.
+
+The historical table below uses different settings from the current 80-feature, 12-clone configuration. Raspberry Pi performance and trajectory accuracy for the current build still need on-device validation.
 
 | Platform | Features | Window | Frame time | ATE (10 m loop) |
 |:---:|:---:|:---:|:---:|:---:|
