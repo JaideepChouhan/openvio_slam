@@ -124,6 +124,7 @@ int16_t raw_ax, raw_ay, raw_az;
 int16_t raw_gx, raw_gy, raw_gz;
 int16_t raw_mx, raw_my, raw_mz;
 bool    mag_ready = false;
+uint8_t sensor_id = 0, read_error = 0;
 
 // ASCII command parser (non-blocking)
 char   cmd_buf[32];
@@ -172,8 +173,11 @@ void loop() {
     if (!calibrating && (now - last_imu_ms) >= IMU_INTERVAL_MS) {
         last_imu_ms = now;
         if (!read_mpu()) {
-            recover_mpu();
-            return;
+            if (!retry_sample(now)) {
+                recover_mpu();
+                return;
+            }
+            now = last_imu_ms;
         }
         read_ak8963();
 
@@ -238,6 +242,9 @@ bool init_mpu9250() {
     if (!mpu::burst(Wire, MPU_ADDR, 0x75, &who, 1) || who == 0 || who == 0xff)
         return false;
 
+    if (sensor_id && sensor_id != who) return false;
+    sensor_id = who;
+
     // Wake up, PLL clock from gyro
     mpu_write(REG_PWR_MGMT_1, 0x01);
     delay(100);
@@ -260,7 +267,7 @@ bool init_mpu9250() {
     // Init AK8963 (magnetometer) — always returns true, even if mag missing
     init_ak8963();
 
-    return mpu::ranges_ok(Wire, MPU_ADDR);
+    return mpu::range_status(Wire, MPU_ADDR) == 0;
 }
 
 void init_ak8963() {
@@ -312,7 +319,8 @@ void init_ak8963() {
 // =============================================================================
 bool read_mpu() {
     uint8_t data[14];
-    if (!mpu::checked_sample(Wire, MPU_ADDR, data)) return false;
+    read_error = mpu::sample_status(Wire, MPU_ADDR, data);
+    if (read_error) return false;
     raw_ax = mpu::word_be(data);
     raw_ay = mpu::word_be(data+2);
     raw_az = mpu::word_be(data+4);
@@ -322,19 +330,51 @@ bool read_mpu() {
     return true;
 }
 
-void recover_mpu() {
-    // Interrupt the stream so VIO explicitly resets. Reuse the last good
-    // stationary bias. Recalibrating here would absorb real angular motion.
+// Stop on the first failure, even if the next read succeeds. Never
+// restore motor output or an incomplete command from before the fault.
+void stop_on_fault() {
     motor_left = motor_right = 0;
     set_motor(0, 0);
     mag_ready = false;
     digitalWrite(LED_BUILTIN, HIGH);
+}
+
+void clear_commands() {
+    cmd_len = 0;
+    while (Serial.available()) Serial.read();
+}
+
+bool retry_sample(uint32_t failed_ms) {
+    stop_on_fault();
+    uint8_t first = read_error;
+    delay(8);
+    mpu::Probe probe;
+    uint8_t second = mpu::check_settings(Wire, MPU_ADDR, sensor_id, probe);
+    if (!second) {
+        last_imu_ms = millis();
+        if (!read_mpu()) second = read_error;
+    }
+    // Fault-only AA 56 record. The standard AA 55 IMU packet is unchanged.
+    uint8_t event[13] = {0xaa, 0x56, 0, 0, 0, 0, first, second, probe.who,
+                         probe.power, probe.cfg[2], probe.cfg[3], 0};
+    memcpy(event + 2, &failed_ms, 4);
+    for (uint8_t i = 2; i < 12; ++i) event[12] ^= event[i];
+    Serial.write(event, sizeof(event));
+    if (second) return false;
+    clear_commands();
+    digitalWrite(LED_BUILTIN, LOW);
+    return true;
+}
+
+void recover_mpu() {
+    // Interrupt the stream so VIO explicitly resets. Reuse the last good
+    // stationary bias. Recalibrating here would absorb real angular motion.
+    stop_on_fault();
     do {
         delay(100);
     } while (!init_mpu9250() || !read_mpu());
     // No stale motor commands accumulated during recovery may be executed.
-    cmd_len = 0;
-    while (Serial.available()) Serial.read();
+    clear_commands();
     last_imu_ms = millis();
     digitalWrite(LED_BUILTIN, LOW);
 }

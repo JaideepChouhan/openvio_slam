@@ -74,6 +74,8 @@ from operator  import xor
 # ── Protocol constants (from visualizer.py — ground truth) ───────────────────
 PKT_HDR1    = 0xAA
 PKT_HDR2    = 0x55
+FAULT_HDR2  = 0x56
+FAULT_LEN   = 13
 PKT_LEN     = 43          # total bytes per IMU packet
 PKT_CHK_START = 2         # checksum XOR range start (inclusive)
 PKT_CHK_END   = 41        # checksum XOR range end   (inclusive)
@@ -153,7 +155,8 @@ class IMUPublisherNode(Node):
         # Statistics
         self._pkt_total  = 0
         self._pkt_bad    = 0   # bad checksum
-        self._pkt_lost   = 0   # header found but couldn't parse
+        self._mpu_retries = self._mpu_restarts = self._bad_events = 0
+        self._last_fault = 'none'
         self._last_recv  = time.time()
         self._last_arduino_ts = 0
         self._diag_start = time.monotonic()
@@ -226,7 +229,7 @@ class IMUPublisherNode(Node):
         # Parse all complete packets in buffer
         self._process_buffer()
 
-        # Warn if silent for >150 ms (1.5 × expected 100ms interval)
+        # Warn if silent for >150 ms (15 nominal sample periods)
         if time.time() - self._last_recv > 0.15:
             self.get_logger().warn(
                 "No valid IMU packet for >150ms. "
@@ -237,7 +240,7 @@ class IMUPublisherNode(Node):
 
     def _process_buffer(self):
         """
-        Scan rx_buf for valid 43-byte packets.
+        Scan for 43-byte samples and 13-byte recovery events.
 
         Strategy on bad checksum: discard ONE byte and re-scan.
         This means a single corrupted byte costs one resync step,
@@ -246,35 +249,41 @@ class IMUPublisherNode(Node):
         received_ns = self.get_clock().now().nanoseconds
         monotonic_ns = time.monotonic_ns()
         packets = []
-        while len(self._rx_buf) >= PKT_LEN:
-
-            # Find header [0xAA, 0x55]
-            try:
-                i = self._rx_buf.index(PKT_HDR1)
-            except ValueError:
+        while len(self._rx_buf) >= 2:
+            i = self._rx_buf.find(b'\xaa')
+            if i < 0:
                 self._rx_buf.clear()
-                return
-
-            if i > 0:
-                del self._rx_buf[:i]   # discard garbage before header
-
-            if len(self._rx_buf) < PKT_LEN:
-                break   # need more data
-
-            if self._rx_buf[1] != PKT_HDR2:
-                # Not our header — could be a status byte like 0xAA 0xFF
+                break  # still publish valid packets collected before garbage
+            if i:
+                del self._rx_buf[:i]
+            if len(self._rx_buf) < 2:
+                break
+            kind = self._rx_buf[1]
+            if kind not in (PKT_HDR2, FAULT_HDR2):
                 del self._rx_buf[:1]
                 continue
-
-            # Candidate packet: first PKT_LEN bytes
-            pkt = bytes(self._rx_buf[:PKT_LEN])
-
-            # Validate checksum: XOR of bytes 2..41
-            expected_chk = reduce(xor,
-                                   pkt[PKT_CHK_START:PKT_CHK_END + 1], 0)
-            if expected_chk != pkt[42]:
-                self._pkt_bad += 1
-                del self._rx_buf[:1]   # discard one byte, re-scan
+            size = FAULT_LEN if kind == FAULT_HDR2 else PKT_LEN
+            if len(self._rx_buf) < size:
+                break
+            pkt = bytes(self._rx_buf[:size])
+            if reduce(xor, pkt[2:-1], 0) != pkt[-1]:
+                if kind == FAULT_HDR2:
+                    self._bad_events += 1
+                else:
+                    self._pkt_bad += 1
+                del self._rx_buf[:1]
+                continue
+            if kind == FAULT_HDR2:
+                tick, first, second, who, power, gyro, accel = struct.unpack_from('<I6B', pkt, 2)
+                if second:
+                    self._mpu_restarts += 1
+                else:
+                    self._mpu_retries += 1
+                self._last_fault = (
+                    f'tick={tick} first={first} retry={second} who={who:02x} '
+                    f'power={power:02x} gyro={gyro:02x} accel={accel:02x}')
+                self.get_logger().warn(f'MPU fault {self._last_fault}')
+                del self._rx_buf[:size]
                 continue
 
             # Valid packet — parse
@@ -431,6 +440,10 @@ class IMUPublisherNode(Node):
             KeyValue(key='packets_bad_chk', value=str(self._pkt_bad)),
             KeyValue(key='loss_pct',        value=f'{loss_pct:.1f}'),
             KeyValue(key='arduino_ts_ms',   value=str(self._last_arduino_ts)),
+            KeyValue(key='mpu_retry_ok', value=str(self._mpu_retries)),
+            KeyValue(key='mpu_full_recovery', value=str(self._mpu_restarts)),
+            KeyValue(key='mpu_bad_events', value=str(self._bad_events)),
+            KeyValue(key='mpu_last_fault', value=self._last_fault),
             KeyValue(key='serial_port',     value=self._port),
             KeyValue(key='connected',
                      value='yes' if (self._ser and self._ser.is_open) else 'no'),

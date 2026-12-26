@@ -18,7 +18,7 @@ struct FakeWire {
 int main() {
     FakeWire w;
     uint8_t data[14];
-    auto valid = [&] { return mpu::checked_sample(w, 0x68, data); };
+    auto valid = [&] { return mpu::sample_status(w, 0x68, data) == 0; };
     w.regs[0x1b] = 0x18;
     w.regs[0x1c] = 0x10;
     assert(!valid());  // all zero
@@ -46,4 +46,26 @@ int main() {
     assert(!valid());
     w.regs[0x1b] = 0x18;
     assert(valid());
+
+    w.regs[0x75] = 0x71;
+    w.regs[0x6b] = 1;
+    w.regs[0x19] = w.regs[0x1a] = w.regs[0x1d] = 4;
+    mpu::Probe p;
+    auto check = [&] { return mpu::check_settings(w, 0x68, 0x71, p); };
+    assert(check() == 0);
+    for (uint8_t reg : {0x75, 0x6b, 0x19, 0x1a, 0x1b, 0x1c, 0x1d}) {
+        const uint8_t good = w.regs[reg];
+        w.regs[reg] = 0;
+        assert(check() != 0);
+        w.regs[reg] = good;
+    }
+    w.nack = 0x3b;
+    assert(mpu::sample_status(w, 0x68, data) == 2);
+    w.nack = 0x1b;
+    assert(mpu::sample_status(w, 0x68, data) == 18);
+    w.nack = 0;
+    w.shorten = 0x19;
+    assert(check() == 16 + mpu::short_read);
+    w.shorten = 0;
+    assert(check() == 0 && valid());
 }

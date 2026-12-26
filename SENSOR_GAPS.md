@@ -227,3 +227,48 @@ telemetry to distinguish an interrupted read from lost configuration.
 
 Keep the 50 ms estimator gap threshold. Do not invent missing samples,
 hold the last rate across a long outage or relax the motor interlock.
+
+### Iteration 1 — one checked retry on the Uno
+
+The updated firmware immediately stops both motors and discards stale
+commands on a fault. After an 8 ms wait it verifies the device identity,
+power, sample divider, filter settings and both ranges before taking a
+fresh checked reading. A successful retry carries its own sample tick.
+On a second failure, keep the full recovery path and allow VIO to reset.
+No failed or repeated sample is sent. Normal data packets are unchanged.
+
+The fault-only frame is 13 bytes. AA 56, failed sample tick (uint32 LE),
+first reason, retry result, WHO_AM_I, power, gyro and accelerometer
+configuration bytes, then XOR of bytes 2 through 11. Unread registers
+default to FF. Retry zero means success. Wire errors 1–5 retain their
+values, 6 means short read and 7 missing byte. Add 16 for configuration
+transactions. Codes 32–35 mean wrong range, flat data, changed settings
+and wrong identity respectively. The ROS driver reports cumulative
+mpu_retry_ok, mpu_full_recovery, mpu_bad_events and mpu_last_fault in
+/diagnostics. Fault records never advance the IMU clock.
+
+The native harness runs the sketch against a fake bus. With no simulated
+transfer time, an isolated address NACK gave an 18 ms sample interval.
+Repeated NACKs and lost range configuration triggered full recovery. Tests
+also check both PWM outputs, stale commands and gyro bias preservation.
+
+```sh
+g++ -std=c++11 -Wall -Wextra -Werror tests/mpu_guard.cpp -o /tmp/guard
+/tmp/guard
+g++ -std=c++11 -Wall -Wextra -Werror -Itests/fake_avr tests/uno_recovery.cpp -o /tmp/uno
+/tmp/uno
+arduino-cli compile --fqbn arduino:avr:uno robot_controller
+```
+
+The Uno build went from 10,296 to 10,708 flash bytes and 500 to 510
+bytes of static RAM. The old application matched the backed-up flash.
+The bootloader's requested EEPROM dump was identical to the first 1,024
+bytes of flash. It was invalid. A separate read-only sketch subsequently
+returned three identical checksummed EEPROM reads, then the Uno application
+was restored and verified. No EEPROM writes were requested. The local
+backups are excluded from this repository.
+
+The first trial ended after 43.39 s and 4,323 samples. The maximum interval
+was 11.1 ms but only 5.13 s of motion was recorded, with zero retry events.
+The kernel logged a CH341 USB disconnect at 09:33:20. This interrupted
+trial cannot establish a fix for the earlier sensor gaps.
