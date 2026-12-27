@@ -254,3 +254,58 @@ IMU ran at about 100 Hz. The image worker reported zero queue drops,
 although sync lag briefly reached 206 ms. These measurements are local
 stationary drift, not absolute position accuracy. The staged software
 suite passed 114 tests and the ROS package built successfully.
+
+## 5. Separate scale, offset and gravity during motion
+
+On December 27 we checked why the fitted gravity magnitude was around
+9.3 m/s² while the stationary sensor reported more than 9.9. The Uno
+converts counts to SI using 4096 counts/g and 9.80665 m/s². The ROS
+launch then multiplies **all** accelerations by 0.9405. A gain chosen
+at one pose can hide a large additive Z offset there. It also scales
+changes in acceleration as the body tilts. The rig solver estimates a
+constant bias, so it can absorb an offset, but the scale error remains.
+
+Using the [ten recorded poses](tests/data/imu_holds_20261226.csv),
+fit on six and measure gravity magnitude RMS error on the other four.
+Correction is `(a_published − b) × s`. The offset is in published m/s².
+
+| Model | b | s | Test RMS m/s² |
+|---|---|---:|---:|
+| Published | 0 | 1 | 0.10844 |
+| Undo publisher gain alone | 0 | 1/0.9405 | 0.72345 |
+| Firmware gain with fitted offset | 0.148845, 0.059364, 0.691486 | 1/0.9405 | 0.01918 |
+| Joint sphere | 0.141228, 0.077769, 0.772646 | 1.071323 | 0.00829 |
+
+Use the [rig extraction caches](RIG_CALIBRATION.md) with 23 mm squares
+and the approximate ruler vector in IMU axes. Run from the checkout.
+
+```bash
+OPENBLAS_NUM_THREADS=1 python3 tools/check_gravity.py \
+  tests/data/imu_holds_20261226.csv guard.npz train.npz repeat.npz validation.npz \
+  --publisher-gain 0.9405 --arm-mm -16 50 100
+```
+
+The [diagnostic](tools/check_gravity.py) uses the same per-run hand-eye
+rotation, delay and gyro path for every model. First, allow gravity and
+a constant bias to float in the lever-arm fit. Then independently fix
+gravity at 9.81 opposite the mean of the first two seconds of rotated
+force. Set residual bias to zero and compare changes of mean velocity
+between adjacent intervals of about 0.35 s against board motion. These
+overlapping windows are correlated. This checks inertial consistency
+before filtering and does not measure trajectory error.
+
+| Capture | Windows | Rest published → fixed gain + offset | Fitted g published → fixed gain + offset | Velocity-change RMS published → fixed gain + offset → sphere, m/s |
+|---|---:|---:|---:|---:|
+| Guard | 664 | 9.992 → 9.878 | 9.365 → 9.957 | 0.07023 → 0.04949 → 0.05244 |
+| First | 195 | 9.917 → 9.800 | 9.315 → 9.908 | 0.07863 → 0.04256 → 0.04534 |
+| Repeat | 437 | 9.921 → 9.802 | 9.326 → 9.913 | 0.09239 → 0.08211 → 0.08542 |
+| Validation | 598 | 9.942 → 9.824 | 9.260 → 9.840 | 0.13948 → 0.11704 → 0.11753 |
+
+Both acceleration columns use m/s². Undoing the gain alone produces the
+same fitted g as also removing bias, as expected with a free bias. But
+its rest norms are 10.54–10.62 and fail the 0.3 m/s² startup tolerance.
+The fixed-gain bias model beats the sphere on all four motion residuals.
+The remaining spread includes gyro drift, camera geometry, timing,
+temperature and the limited positive-Z calibration poses. Changing
+world gravity to 9.3 would compensate a sensor error in the wrong frame.
+No launch setting changed in this experiment.
