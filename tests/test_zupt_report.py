@@ -7,7 +7,7 @@ from tools.zupt_report import StopTrace, audit
 
 
 def test_stop_trace_excludes_initialization_and_split_steps():
-    node = SimpleNamespace(_initialized=False, _last_zupt_applied=False,
+    node = SimpleNamespace(_zupt=SimpleNamespace(state="UNKNOWN"), _initialized=False, _last_zupt_applied=False,
                            _integrate_sample=lambda *args: None)
     trace = StopTrace(node)
     def sample(dt, physical):

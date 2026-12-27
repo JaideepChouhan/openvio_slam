@@ -101,7 +101,7 @@ def test_motion_keeps_imu_history_without_unusable_constraint_work(monkeypatch):
     from threading import Lock
 
     detector = ZUPTDetector({})
-    detector.is_stationary = Mock(wraps=detector.is_stationary)
+    detector.consistent_window = Mock(wraps=detector.consistent_window)
     node = Mock(_initialized=True, _lock=Lock(), _zupt=detector, _visual_flow_valid=True,
                 _last_visual_flow_px=2., _zupt_visual_flow_thresh=1.)
     node._planar.enabled = False
@@ -109,10 +109,10 @@ def test_motion_keeps_imu_history_without_unusable_constraint_work(monkeypatch):
     sample = (np.zeros(3), np.array([0., 0., 9.81]), .01, .01)
     for _ in range(detector.window_size-1):
         OpenVIOSLAMNode._integrate_sample(node, *sample)
-    detector.is_stationary.assert_not_called()
+    detector.consistent_window.assert_not_called()
     node._planar.get_pseudo_measurements.assert_not_called()
     node._msckf.update_zero_velocity.assert_not_called()
     node._last_visual_flow_px = 0.
     OpenVIOSLAMNode._integrate_sample(node, *sample)
-    detector.is_stationary.assert_called_once()
+    detector.consistent_window.assert_called_once()
     node._msckf.update_zero_velocity.assert_called_once_with(detector.zupt_noise)

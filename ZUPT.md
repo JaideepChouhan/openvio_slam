@@ -68,3 +68,80 @@ scale. Shifting the flow decision to the current image interval alone
 gave 12.19 cm on stops and 25.99 cm on validation. Requiring both
 adjacent intervals gave 10.45 and 158.32 cm. None of these substitutions
 qualified for deployment.
+
+## 2. Separate a confirmed stop from a low-flow velocity prior
+
+[The detector](openvio_slam/constraints/zupt.py) now records the motion
+state separately from whether the filter applied a zero-mean velocity
+constraint. Low image displacement alone does not establish zero speed.
+
+| State | Meaning | Velocity update |
+|---|---|---|
+| UNKNOWN | Missing flow, invalid interval or insufficient IMU history | No |
+| MOVING | Motion veto or release timer active | No |
+| UNCERTAIN | Low flow compatible with a slowdown, insufficient evidence to confirm rest | Yes |
+| STATIONARY | Sustained quiet IMU and image evidence | Yes |
+
+UNCERTAIN retains the same 0.05 m/s pseudo-measurement noise as before.
+It is still capable of pulling velocity toward zero during real motion.
+Do not use the update flag as a standstill signal. For downstream analysis
+use `motion_state` from the replay trace or the state in the estimator
+log. The detector is not a motor safety interlock.
+
+The [settings](config/slam.yaml) apply to physical IMU samples. Interpolated
+camera boundary steps never advance these timers. The first window still
+requires 20 physical samples. Within it, maintain the sums of angular speed,
+squared angular speed and force magnitude. Test the population variance and
+gravity tolerance as before. The rate magnitude and time checks address
+the constant-rate blind spot.
+
+- Require 0.20 s of quiet evidence to declare STATIONARY. The gyro limit
+  is 0.05 rad/s, the force magnitude must stay within 0.10 m/s² of the
+  window mean, and flow must stay at or below half the 1 px threshold.
+- On departure from confirmed rest, a rate or force excursion blocks
+  corrections for 80 ms, roughly two camera periods on this setup.
+  Never accept a speed above 0.50 rad/s or a failed visual or IMU gate.
+- A near-constant turn above the quiet rate blocks updates after 80 ms
+  within a 0.005 rad/s band around the starting rate. This is wider than
+  the measured stationary gyro scatter. Persistent conflicting evidence
+  above the quiet rate or half the pixel threshold also blocks corrections
+  after 0.20 s of otherwise eligible samples.
+- Missing visual support clears the timers. IMU history continues to
+  accumulate. After an IMU discontinuity the node constructs a fresh
+  detector. A slow translation below the image threshold can still escape
+  detection, especially in a distant scene. Pixel displacement depends on
+  frame rate. The current tests use the phone's 30 FPS selection.
+
+### Why the two timing checks are separate
+
+During development a longer veto kept a turn blocked until the low-flow
+conflict cleared. It changed just 13 more decisions on the lateral capture
+with the repository mount, but position RMS grew from 18.60 to 29.12 cm.
+A synthetic turn also exposed a case where the variance gate reset the
+timer. The final turn timer follows angular speed independently of that
+gate. We test steady rotation through a stop transition, noisy rotation
+after lost flow, acceleration onset, irregular availability, multiple
+physical sample rates, and agreement with direct window statistics.
+
+### Default mount and zero time correction
+
+Full replay from the same bags compares commit `c2641e4` with the
+new detector. The default mount is still the repository placeholder.
+Use the same measured reference for scoring, whichever mount the filter
+uses. A rerun of the commands in section 1 without either camera override
+uses this default. Pass zero to the scorer's time shift option in the
+stop audit. Preserve the same warmup and initial alignment.
+
+| Capture | Matched views | Position RMS cm | Angle RMS degrees | End error cm |
+|---|---:|---:|---:|---:|
+| Lateral stops | 1,178 | 23.49 → 18.60 | 4.34 → 2.57 | 38.45 → 31.21 |
+| Validation | 1,637 | 26.25 → 26.63 | 7.97 → 8.07 | 27.33 → 27.83 |
+
+On the new run 1,958 of 2,775 corrections were confirmed stops. The
+other 817 were uncertain. Of 1,770 samples with visible board motion,
+zero were labeled STATIONARY. Corrections during visible motion fell
+only from 72 to 70. This distinction matters when interpreting the
+improvement. The validation run also had zero confirmed stops in the
+motion group, while 66 velocity corrections still passed there.
+The lateral capture was used during development. Its 21% position RMS
+improvement does not establish general accuracy.

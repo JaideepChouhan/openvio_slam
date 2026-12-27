@@ -120,9 +120,7 @@ class OpenVIOSLAMNode(Node):
         self._last_imu_t = None
         self._imu_dt_window = []   # rolling window for rate diagnostics
 
-        # Visual-motion gate for ZUPT (fixes false-positive ZUPT during
-        # constant-velocity straight-line motion, which gyro+accel alone
-        # can never distinguish from being stationary)
+        # Optical flow is needed to distinguish steady translation from rest.
         self._last_visual_flow_px = 0.0
         self._visual_flow_valid = False
         self._zupt_visual_flow_thresh = config['constraints']['zupt_visual_flow_px_threshold']
@@ -216,17 +214,18 @@ class OpenVIOSLAMNode(Node):
             },
             'constraints': {
                 'gravity': im.get('gravity', 9.81),
+                'zupt_quiet_rate': co.get('zupt_quiet_rate', .05),
+                'zupt_steady_band': co.get('zupt_steady_band', .005),
+                'zupt_max_rate': co.get('zupt_max_rate', .5),
+                'zupt_quiet_force': co.get('zupt_quiet_force', .10),
+                'zupt_dwell_s': co.get('zupt_dwell_s', .20),
+                'zupt_release_s': co.get('zupt_release_s', .08),
                 'zupt_gyro_var_threshold':      co.get('zupt_gyro_var_threshold', 0.01),
                 'zupt_noise':                   co.get('zupt_noise', 0.01),
                 'planar_enabled':               co.get('planar_enabled', True),
                 'planar_vz_noise':               co.get('planar_vz_noise', 0.05),
                 'planar_roll_noise':             co.get('planar_roll_noise', 0.01),
                 'planar_pitch_noise':            co.get('planar_pitch_noise', 0.01),
-                # NEW: visual-motion gate. ZUPT (gyro+accel only) is physically
-                # blind to constant-velocity straight-line motion, so we require
-                # tracked-feature optical flow to also be near-zero before we
-                # trust "stationary". This is the actual fix for ZUPT firing
-                # while the robot is moving at constant speed.
                 'zupt_visual_flow_px_threshold': co.get('zupt_visual_flow_px_threshold', 1.0),
                 'zupt_min_features':             co.get('zupt_min_features', 15),
             },
@@ -413,17 +412,10 @@ class OpenVIOSLAMNode(Node):
             # A split integration step supplies no new stationary evidence.
             if not physical_dt:
                 return
-            # Keep every physical sample in the window. Evaluate its statistics
-            # only when the visual gate could permit a zero-velocity update.
-            zupt_visually_confirmed = (
-                self._visual_flow_valid and
-                self._last_visual_flow_px < self._zupt_visual_flow_thresh
-            )
-            if zupt_visually_confirmed and self._zupt.is_stationary():
+            flow = self._last_visual_flow_px if self._visual_flow_valid else None
+            self._last_zupt_applied = self._zupt.allow_update(physical_dt, flow)
+            if self._last_zupt_applied:
                 self._msckf.update_zero_velocity(self._zupt.zupt_noise)
-                self._last_zupt_applied = True
-            else:
-                self._last_zupt_applied = False
 
             if self._planar.enabled:
                 for H_p, r_p, R_p in self._planar.get_pseudo_measurements(
@@ -833,7 +825,6 @@ class OpenVIOSLAMNode(Node):
         p = self._msckf.state.p_GI if self._initialized else np.zeros(3)
 
         imu_hz = (1.0 / np.mean(self._imu_dt_window)) if self._imu_dt_window else 0.0
-        zupt_imu = self._zupt.is_stationary()
 
         self.get_logger().info(
             f"  Frames: {self._frame_id} | Avg: {avg_ms:.1f}ms | "
@@ -845,7 +836,7 @@ class OpenVIOSLAMNode(Node):
             f"Sync lag: {self._timeline.lag_ns / 1e6:.1f}ms | Sync rejects: {dict(self._timeline.rejected)} | "
             f"Drop: {dropped} | Queue P95: {wait_ms:.2f}ms | "
             f"IMU: {self._n_imu} ({imu_hz:.0f}Hz) | "
-            f"ZUPT(imu={'Y' if zupt_imu else 'n'},"
+            f"ZUPT(state={self._zupt.state},"
             f"flow={self._last_visual_flow_px:.1f}px,"
             f"applied={'YES' if self._last_zupt_applied else 'no'})",
             throttle_duration_sec=5.0)

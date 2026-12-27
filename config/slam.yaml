@@ -39,6 +39,13 @@ extrinsic:
   p_IC: [0.0, 0.0, 0.0]
 
 constraints:
+  # Physical seconds and SI units. See ZUPT.md for the stop and release tests.
+  zupt_quiet_rate:           0.05  # rad/s
+  zupt_steady_band:          0.005 # rad/s deviation from the start of a steady turn
+  zupt_max_rate:             0.50  # rad/s, immediate veto
+  zupt_quiet_force:          0.10  # m/s² departure from mean magnitude
+  zupt_dwell_s:              0.20
+  zupt_release_s:            0.08
   zupt_gyro_var_threshold:  0.1
   zupt_noise:               0.05
   planar_enabled:           false

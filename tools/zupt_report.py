@@ -17,7 +17,7 @@ class StopTrace:
             integrate(gyro, accel, dt, physical_dt)
             if physical_dt and node._initialized:
                 self.pending.append((round(physical_dt*1e9), np.linalg.norm(gyro),
-                                     node._last_zupt_applied))
+                                     node._last_zupt_applied, node._zupt.state))
 
         node._integrate_sample = observe
 
@@ -28,8 +28,8 @@ class StopTrace:
         # from its last physical sample, excluding split interpolations.
         ns = timeline.left[0]
         chunk = []
-        for period, rate, used in reversed(self.pending):
-            chunk.append((ns, rate, used))
+        for period, rate, used, state in reversed(self.pending):
+            chunk.append((ns, rate, used, state))
             ns -= period
         self.rows.extend(reversed(chunk))
         self.pending.clear()
@@ -37,6 +37,7 @@ class StopTrace:
     def arrays(self):
         return dict(zupt_ns=np.array([r[0] for r in self.rows], dtype=np.int64),
                     zupt_rate=np.array([r[1] for r in self.rows]),
+                    motion_state=np.array([r[3] for r in self.rows]),
                     zupt_applied=np.array([r[2] for r in self.rows], dtype=bool))
 
 
@@ -89,6 +90,9 @@ def main():
     for path in args.traces:
         with np.load(path, allow_pickle=False) as z:
             results[path] = audit(z['zupt_ns'], z['zupt_rate'], z['zupt_applied'], times, pts)
+            if 'motion_state' in z:
+                stopped = z['motion_state'] == 'STATIONARY'
+                results[path]['confirmed'] = audit(z['zupt_ns'], z['zupt_rate'], stopped, times, pts)
     print(json.dumps(results, indent=2))
 
 
