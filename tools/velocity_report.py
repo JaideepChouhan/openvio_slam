@@ -95,11 +95,24 @@ def score(trace, stamps, wc, board, ic, arm):
     return result
 
 
+def paired_windows(a, b):
+    """Restrict both traces to identical original image endpoint pairs."""
+    common = set(map(tuple, a['velocity_ns'])) & set(map(tuple, b['velocity_ns']))
+    for trace in (a, b):
+        keep = np.array([tuple(row) in common for row in trace['velocity_ns']], dtype=bool)
+        result = {key: trace[key] for key in ('states', 'image_ns')}
+        for key in ('velocity_ns', 'visual_mps', 'depth_m'):
+            result[key] = trace[key][keep]
+        yield result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('cache', type=Path)
     parser.add_argument('mount', type=Path)
     parser.add_argument('trace', type=Path)
+    parser.add_argument('--common-with', type=Path,
+                        help='Score both traces only on exact common windows, primary first')
     parser.add_argument('--bag', help='Original MCAP directory for caches without epoch_ns')
     args = parser.parse_args()
     mount = yaml.safe_load(args.mount.read_text())['extrinsic']
@@ -113,9 +126,13 @@ def main():
             parser.error('Provide --bag for this cache')
         t, wc, board, _ = poses(data, data['k'], data['d'])
     stamps = epoch + np.rint(t*1e9).astype(np.int64)
+    reference = stamps, wc, board, Rotation.from_matrix(mount['R_IC']), np.asarray(mount['p_IC'])
     with np.load(args.trace) as trace:
-        result = score(trace, stamps, wc, board, Rotation.from_matrix(mount['R_IC']),
-                       np.asarray(mount['p_IC']))
+        if args.common_with:
+            with np.load(args.common_with) as other:
+                result = [score(item, *reference) for item in paired_windows(trace, other)]
+        else:
+            result = score(trace, *reference)
     print(json.dumps(result, allow_nan=False))
 
 

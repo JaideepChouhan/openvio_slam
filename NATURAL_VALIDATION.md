@@ -43,3 +43,81 @@ the host replay and offline reference preparation. The earlier laptop
 observer cost was 2.24% of one core. No Pi measurement is implied.
 
 Keep raw camera data, IMU streams and local environment details off GitHub.
+
+## First independent recording
+
+The new lateral recording contains 1,363 camera images and 5,479 IMU
+messages in 55 seconds. The full keyboard, the screen and surfaces behind
+the laptop were visible. No separate printed object could be reliably
+identified from the preview. The board detector found the target in all
+1,363 frames. Both sequential replays used 1,353 camera updates with zero
+resets. Warmup and the IMU right-endpoint requirement explain the reduction.
+
+### Check the scene before scoring
+
+The [parallax check](tools/check_parallax.py) samples disjoint image pairs
+250–350 ms apart, removes the integrated camera rotation and selects pairs
+with at least 4 px horizontal board motion dominating vertical motion.
+Outside the exclusion region it tracks up to 250 points with a 1 px
+forward/backward check, requiring at least ten valid correspondences.
+It computes horizontal displacement divided by median horizontal board
+displacement, preserving sign. This is an offline diagnostic.
+
+Across 73 qualifying pairs the median absolute board shift was 14.15 px
+and the median outside track count was 151. The median of the pairwise
+25th, 50th and 75th percentiles of displacement ratio was 1.09, 1.16
+and 1.24 respectively. This is consistent with foreground surfaces closer
+than the display. Small forward motion, rotation errors and uneven texture
+limit the precision. It does not measure the physical distance of the
+foreground objects.
+
+### What changes when the target is unavailable?
+
+The [replay harness](tools/natural_replay.py) fits a planar homography
+in rectified pixels per frame, extends the inner corners by one square
+on each side and takes a single convex hull over the entire clip with
+a 16 px margin. It rejects missing board detections. The fixed mask
+excluded 29.4% of the image. It restricts ORB and checks both KLT
+endpoints, including startup and track retirement. It does not paint an
+artificial edge into the images. Pixels inside coarse tracking patches
+can still contain part of the target. Some non-board features are also
+removed. The mask uses the complete clip and is solely for evaluation.
+
+| New lateral run | Full frame | Board features excluded |
+|---|---:|---:|
+| Matched windows, moving subset | 56, 22 | 51, 20 |
+| Overall coverage | 78.7% | 71.7% |
+| Reference motion coverage | 95.4% | 86.3% |
+| First output after initialization | 10.14 s | 10.86 s |
+| Moving speed ratio | 1.089 | 1.065 |
+| Moving direction alignment | 0.955 | 0.901 |
+| Vector RMS error | 1.34 cm/s | 1.79 cm/s |
+| Moving vector RMS error | 1.86 cm/s | 2.67 cm/s |
+| MSCKF moving RMS on those windows | 3.49 cm/s | 4.46 cm/s |
+| Median effective depth | 0.544 m | 0.427 m |
+| Observer CPU at capture rate | 2.45% of one core | 2.55% of one core |
+| Replay process CPU per 54.99 s | 25.29 s | 25.78 s |
+
+**Exact shared windows.** On the same 51 intervals, 20 moving, the
+control gave 1.83 cm/s moving RMS, speed ratio 1.093 and alignment
+0.958. The exclusion run gave 2.67 cm/s, 1.065 and 0.901. The error
+increase persists after controlling for timing. Speed magnitude alone
+would have hidden the loss of directional accuracy.
+
+The experimental observer excluded the target without changing its
+calibration. Against the six development runs, the new exclusion
+run lost 5.7 percentage points of overall coverage, took 4.20 s longer
+to start and increased moving RMS by 0.69 cm/s. The modest extra observer
+CPU does not account for the direction error. These are replay
+measurements, not a test of real-time scheduling on the Pi.
+
+### Check an older recording for selection effects
+
+The earlier forward-return clip gave speed ratios of 0.990 and 0.806
+across each version's available motion windows. The exclusion hull
+covered 40.7% of that image. Motion coverage fell from 90.4% to 77.3%.
+Only eight windows, seven moving, had identical endpoints in the two
+versions. On that small intersection the speed ratios were 1.037 and
+1.006 and moving RMS was 0.96 and 1.27 cm/s. The unpaired difference
+therefore cannot be attributed to removal of the target alone. This
+older clip was used during development and is not an independent test.
