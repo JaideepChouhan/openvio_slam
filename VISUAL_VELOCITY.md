@@ -292,3 +292,35 @@ replay the whole observer took 0.471 CPU seconds in IMU integration and
 0.776 in image handling over 54.95 s, about **2.27% of one laptop core**.
 The speed ratio on the repeat and the gaps in coverage still preclude
 using this as continuous odometry. No online filter feedback was enabled.
+
+## 5. Recover velocity measurements when tracks retire
+
+The baseline here is commit `144806a` with the observer-only calibration
+from section 3 and the depth correction from section 4. All latency
+numbers below start at the first initialized filter state. They include
+waiting for the robot to move. They do not measure ROS startup time.
+
+Feature replenishment checks the active count before the manager retires
+tracks at the clone limit. Sometimes a whole group retires at once. In
+validation this left 51 frames without a pair, often at intervals of
+0.52 s. Resetting a 0.7 s block every 0.52 s starves the observer.
+
+The node now keeps at most 48 endpoint pixels when the active set empties.
+It uses the existing previous image and a single additional KLT pass on
+the next frame only. Failed matches still interrupt the block. These
+points never enter MSCKF or the stop detector. The pass is skipped when
+the observer is disabled, the previous image is unavailable, or the gap
+exceeds 120 ms. No detector or additional image storage is required.
+
+| Recording | Extra passes | Coverage before → after | First output in s | RMS error in cm/s |
+|---|---:|---:|---:|---:|
+| Forward return | 8 | 33.7% → 40.8% | 14.11 → 12.83 | 0.81 → 1.17 |
+| Validation | 51 | 45.4% → 64.5% | 14.39 → 14.39 | 1.81 → 1.24 |
+| Guard | 12 | 68.4% → 77.9% | 11.74 → 7.14 | 1.13 → 1.14 |
+
+Each RMS uses that variant's own matched windows. Coverage alone cannot
+guarantee accuracy. In particular the forward result regressed here.
+The 71 calls including the observer cost 173 ms of laptop thread CPU in
+total. Full replays of these three runs, the first board run and the
+stationary clip reproduced the original states, final covariance and
+feature decisions exactly. The other two clips had no retirement holes.

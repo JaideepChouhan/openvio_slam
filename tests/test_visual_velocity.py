@@ -166,3 +166,30 @@ def test_depth_change_uses_common_units_over_a_forward_return_cycle():
             assert sample.depth_m == pytest.approx(depth)
             np.testing.assert_allclose(sample.body_mps, [0., 0., expected], atol=1e-10)
     assert count >= 4
+
+
+def test_retired_points_get_one_velocity_only_tracking_pass():
+    pytest.importorskip('rclpy')
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from openvio_slam.ros.vio_node import OpenVIOSLAMNode
+    image = np.zeros((40, 40), dtype=np.uint8)
+    endpoints = POINTS.astype(np.float32)*10+20
+    node = Mock(_prev_img=image, _retired_pts=endpoints,
+                _camera_model=SimpleNamespace(cx=20., cy=20., fx=10., fy=10.))
+    node._velocity_observer.last_ns = 1_000_000_000
+    node._velocity_observer.observe.return_value = None
+    node._klt.track.return_value = endpoints+1., np.ones(len(endpoints), dtype=bool)
+    empty = np.empty((0, 2))
+    for i in (1, 2):
+        stamp = SimpleNamespace(sec=1, nanosec=i*40_000_000)
+        OpenVIOSLAMNode._observe_velocity(node, stamp, image, empty, np.zeros(0, dtype=bool))
+        _, previous, current = node._velocity_observer.observe.call_args.args
+        if i == 1:
+            np.testing.assert_allclose(previous, POINTS, atol=1e-6)
+            np.testing.assert_allclose(current, POINTS+.1, atol=1e-6)
+        else:
+            assert len(previous) == len(current) == 0
+    assert node._retired_pts is None
+    node._klt.track.assert_called_once()
+    node._feature_mgr.process_frame.assert_not_called()

@@ -78,6 +78,7 @@ class OpenVIOSLAMNode(Node):
         self._feature_mgr = None
         self._msckf = None
         self._velocity_observer = self._visual_sample = None
+        self._retired_pts = None
         self._velocity_pub = None
         self._initializer = VIOInitializer(config['init'])
         self._zupt = ZUPTDetector(config['constraints'])
@@ -375,6 +376,7 @@ class OpenVIOSLAMNode(Node):
         self._prev_img = self._prev_kps = None
         self._anchor_generation = None
         self._velocity_observer = self._visual_sample = None
+        self._retired_pts = None
         self._initializer = VIOInitializer(self._config['init'])
         self._zupt = ZUPTDetector(self._config['constraints'])
         self._visual_flow_valid = self._last_zupt_applied = False
@@ -509,7 +511,7 @@ class OpenVIOSLAMNode(Node):
         # ─ 1. Compute visual data (no lock) ──────────────────────────────
         pts_curr, valid = self._track_features(gray)
         if self._velocity_observer is not None:
-            self._observe_velocity(stamp, pts_curr, valid)
+            self._observe_velocity(stamp, gray, pts_curr, valid)
         new_pts, new_descs = self._extract_new_features(gray, valid)
 
         # ─ 2. MSCKF update (locked) ─────────────────────────────────────
@@ -526,6 +528,13 @@ class OpenVIOSLAMNode(Node):
             # Copy camera window for thread‑safe triangulation
             cam_window = list(self._msckf.state.camera_window)
 
+        # When a whole cohort retires together, retain only enough endpoints
+        # for one velocity-only KLT pass. Never extend an MSCKF track.
+        if self._velocity_observer is not None and not self._feature_mgr.n_active:
+            endpoints = pts_curr[valid]
+            if len(endpoints) >= 10:
+                self._retired_pts = endpoints[::(len(endpoints)+47)//48].copy()
+
         # ─ 3. Triangulation outside lock (read‑only, uses copy) ─────────
         if marginalized:
             self._triangulate_and_store(marginalized, cam_window)
@@ -535,14 +544,20 @@ class OpenVIOSLAMNode(Node):
         self._prev_img = gray.copy()
         self._frame_times.append(time.time() - t0)
 
-    def _observe_velocity(self, stamp, pts, valid):
+    def _observe_velocity(self, stamp, gray, pts, valid):
         # Keep the old track indices until FeatureManager consumes this frame.
         ns = stamp.sec*10**9 + stamp.nanosec
         previous = current = np.empty((0, 2))
+        retired, self._retired_pts = self._retired_pts, None
+        source = self._feature_mgr.current_pts
+        if (not len(valid) and retired is not None and self._prev_img is not None
+                and 0 < ns-self._velocity_observer.last_ns <= 120_000_000):
+            source = retired
+            pts, valid = self._klt.track(self._prev_img, gray, source)
         if valid.any():
             c = self._camera_model
             center, focal = (c.cx, c.cy), (c.fx, c.fy)
-            previous = (self._feature_mgr.current_pts[valid] - center) / focal
+            previous = (source[valid] - center) / focal
             current = (pts[valid] - center) / focal
         sample = self._velocity_observer.observe(ns, previous, current)
         self._visual_sample = sample
