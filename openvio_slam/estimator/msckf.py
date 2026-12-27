@@ -81,6 +81,10 @@ class MSCKF:
         self.sigma_ba = config.get('accel_bias_walk', 0.001)
         self.gravity  = np.array([0, 0, -config.get('gravity', 9.81)])
 
+        self.force_at_endpoint = config.get('force_at_endpoint', False)
+        if not isinstance(self.force_at_endpoint, bool):
+            raise ValueError('force_at_endpoint must be boolean')
+
         # G rotates isotropic accelerometer noise by R. R I R.T = I, so
         # G Q G.T is constant for the current per-sensor scalar noise model.
         self._noise_rate = np.diag(np.repeat(
@@ -163,7 +167,9 @@ class MSCKF:
         # Nominal state propagation
         increment = exp_map(omega * dt)
         R_new = R @ increment
-        acceleration = R @ a_hat + g
+        # Timeline steps carry the right endpoint, even at split camera times.
+        force_rotation = R_new if self.force_at_endpoint else R
+        acceleration = force_rotation @ a_hat + g
         v_new = v + acceleration * dt
         p_new = p + v * dt + 0.5 * acceleration * dt**2
 
@@ -171,13 +177,19 @@ class MSCKF:
         s.v_GI = v_new
         s.p_GI = p_new
 
-        # Differentiate this discrete step, using the start-of-step attitude
-        # for acceleration and a local (right) rotation perturbation.
+        # Local (right) errors. At the endpoint, force depends on both the
+        # transported attitude error and gyro bias through the increment.
         phi = self._transition
         phi[:3, :3] = increment.T
         phi[:3, 9:12] = -dt * right_jacobian(omega * dt)
-        phi[6:9, :3] = -dt * (R @ hat(a_hat))
-        phi[6:9, 12:15] = -dt * R
+        dv_dtheta = -dt * (force_rotation @ hat(a_hat))
+        if self.force_at_endpoint:
+            phi[6:9, :3] = dv_dtheta @ phi[:3, :3]
+            phi[6:9, 9:12] = dv_dtheta @ phi[:3, 9:12]
+            phi[3:6, 9:12] = .5 * dt * phi[6:9, 9:12]
+        else:
+            phi[6:9, :3] = dv_dtheta
+        phi[6:9, 12:15] = -dt * force_rotation
         phi[3:6, :3] = .5 * dt * phi[6:9, :3]
         phi[3:6, 6:9] = dt * self._eye3
         phi[3:6, 12:15] = .5 * dt * phi[6:9, 12:15]

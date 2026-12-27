@@ -203,6 +203,7 @@ def main():
                         help="Add to image time once before alignment")
     parser.add_argument("--warmup-ms", type=int, default=0,
                         help="Skip early images for identical IMU coverage across offset trials")
+    parser.add_argument("--slam-yaml", type=Path, help="Use an explicit slam.yaml for this replay")
     parser.add_argument("--extrinsic-yaml", type=Path, help="Use a different camera mount in replay")
     parser.add_argument("--control", choices=("no-visual", "gyro"),
                         help="Suppress visual corrections, and for gyro also skip zero velocity. "
@@ -225,6 +226,8 @@ def main():
     cv2.setNumThreads(args.cv)
     ros_args = ["--ros-args", "--log-level", "error",
                 "-p", f"camera_time_offset_ms:={args.camera_shift_ms}"]
+    if args.slam_yaml:
+        ros_args += ["-p", f"slam_yaml:={args.slam_yaml.resolve(strict=True)}"]
     if args.extrinsic_yaml:
         ros_args += ["-p", f"extrinsic_yaml:={args.extrinsic_yaml.resolve(strict=True)}"]
     rclpy.init(args=ros_args)

@@ -35,6 +35,7 @@ from openvio_slam.frontend.orb_extractor import ORBExtractor
 from openvio_slam.frontend.klt_tracker import KLTTracker
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
+from openvio_slam.imu.accel import AccelCalibration
 from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
@@ -178,7 +179,7 @@ class OpenVIOSLAMNode(Node):
                     slam_cfg = yaml.safe_load(f) or {}
                 self.get_logger().info(f"Loaded slam.yaml from {p}")
                 break
-            except Exception:
+            except FileNotFoundError:
                 continue
 
         fe = slam_cfg.get('frontend', {})
@@ -188,6 +189,8 @@ class OpenVIOSLAMNode(Node):
         it = slam_cfg.get('init', {})
         ma = slam_cfg.get('map', {})
 
+        profile = im.get('accel_calibration')
+        self._accel_calibration = None if profile is None else AccelCalibration(profile)
         return {
             'frontend': {
                 'n_features':     fe.get('n_features', self.get_parameter('n_features').value),
@@ -209,8 +212,10 @@ class OpenVIOSLAMNode(Node):
                 'gyro_bias_walk':    im.get('gyro_bias_walk', 0.0002),   # was 0.0001 - typical phone IMU
                 'accel_bias_walk':   im.get('accel_bias_walk', 0.0015), # was 0.221 - that default was ~100x too high
                 'gravity':           im.get('gravity', 9.81),
+                'force_at_endpoint': im.get('force_at_endpoint', False),
             },
             'constraints': {
+                'gravity': im.get('gravity', 9.81),
                 'zupt_gyro_var_threshold':      co.get('zupt_gyro_var_threshold', 0.01),
                 'zupt_noise':                   co.get('zupt_noise', 0.01),
                 'planar_enabled':               co.get('planar_enabled', True),
@@ -329,7 +334,9 @@ class OpenVIOSLAMNode(Node):
                          msg.angular_velocity.z])
         accel = np.array([msg.linear_acceleration.x,
                           msg.linear_acceleration.y,
-                          msg.linear_acceleration.z])
+                          msg.linear_acceleration.z], dtype=float)
+        if self._accel_calibration is not None:
+            self._accel_calibration.apply_in_place(accel)
 
         ns = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
         if self._timeline.add(ns, gyro, accel):

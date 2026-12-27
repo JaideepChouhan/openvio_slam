@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pytest
 
 from openvio_slam.estimator.msckf import MSCKF
 from openvio_slam.frontend.feature_manager import FeatureManager
@@ -168,11 +169,12 @@ def test_injection_transports_full_posterior_to_new_tangent_spaces():
     assert np.linalg.eigvalsh(s.P).min() > -1e-10
 
 
-def test_discrete_imu_step_against_all_fifteen_numerical_derivatives():
+@pytest.mark.parametrize("endpoint", [False, True])
+def test_discrete_imu_step_against_all_fifteen_numerical_derivatives(endpoint):
     from copy import deepcopy
     from openvio_slam.utils.so3 import log_map
     from openvio_slam.utils.quaternion import quat_exp
-    f = make_filter()
+    f = make_filter(force_at_endpoint=endpoint)
     f.state.q_GI = quat_exp(np.array([.31, -.11, .54]))
     f.state.v_GI = np.array([.2, .4, .3])
     args = (np.array([.8, -.9, 1.2]), np.array([1., .2, 9.1]), .032)

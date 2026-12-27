@@ -309,3 +309,63 @@ The remaining spread includes gyro drift, camera geometry, timing,
 temperature and the limited positive-Z calibration poses. Changing
 world gravity to 9.3 would compensate a sensor error in the wrong frame.
 No launch setting changed in this experiment.
+
+## 6. Match the force sample to its attitude
+
+The timeline returns the **end** of each physical or camera-split step.
+The old step uses the **start** attitude for the end force. For a pure
+rotation around the sensor, the sampled force is
+`f₁ = −R₁ᵀ g`. The old acceleration `R₀ f₁ + g` leaks gravity into
+translation. With exact samples, 1 rad/s pitch for 1 second at 100 Hz
+produced 49.05 mm of false displacement. Pairing `R₁ f₁ + g` reduced
+that to below 1e−12 m in [the regression test](tests/test_gravity.py).
+This is a first-order integration rule. Gyro noise remains discretized
+to first order. Neither physical sensor latency nor interpolation error
+is removed by this identity.
+
+For right attitude errors let D = Exp((ω − bg) dt), R₁ = R₀ D,
+A = Dᵀ, B = −dt Jr((ω − bg) dt), and V = −dt R₁ [f₁ − ba]×.
+Then velocity depends on initial attitude through VA, gyro bias through
+VB and accelerometer bias through −dt R₁. Position gets half a step
+times each velocity derivative. Simply replacing R without the gyro
+bias blocks would leave the covariance wrong. Central differences
+check all 15 columns in both modes.
+
+The ROS estimator now passes the same gravity magnitude to initialization,
+propagation and zero-velocity detection. Previously the detector silently
+kept 9.81 even with a different configured value. This wiring error had
+no effect on our recordings, which also used 9.81.
+
+### Reproduce the candidate without changing the robot
+
+Copy [slam.yaml](config/slam.yaml) to a trial file. Replace these two
+keys **inside the existing imu section** for the recorded Uno and its
+0.9405 publisher gain only.
+
+```yaml
+accel_calibration:
+  offset_mps2: [0.1488448930706414, 0.05936365007298588, 0.6914856321148958]
+  gain: 1.063264221158958
+force_at_endpoint: true
+```
+
+The correction runs once per received IMU message on a private array,
+before interpolation, startup or stationarity checks. It leaves the
+published topic, recording and firmware unchanged. The filter estimates
+residual bias in corrected units. Specify noise densities in those same
+units. This trial held them fixed. Never apply these parameters to
+precorrected data or a different upstream scale. The default remains
+`null` and `false` because the moving trajectories regressed.
+
+```bash
+# Source the ROS workspace first. The first-fit mount comes from the rig experiment.
+export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=91
+python3 tools/benchmark_vio.py validation trial.npz --warmup-ms 250 \
+  --extrinsic-yaml train-info-trial.yaml --slam-yaml trial.yaml
+```
+
+The stationary 30 FPS replay used the default mount and the same 250 ms
+warmup. Over the last 15 seconds (373 poses), peak displacement from
+the first pose in that interval fell from 9.05 to 3.39 mm. End displacement
+rose from 0.72 to 0.78 mm. Neither run fused a visual track. A stable
+stationary trace is insufficient evidence of metric accuracy in motion.

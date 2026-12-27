@@ -24,6 +24,10 @@ imu:
   gyro_bias_walk:   0.0001
   accel_bias_walk:  0.001
   gravity:          9.81
+  # Calibration acts on published /imu. Noise densities above are in corrected SI units.
+  # See IMU_CALIBRATION.md before opting into a sensor-specific profile.
+  accel_calibration: null
+  force_at_endpoint: false
   frame_id:         "imu_link"
   rate_hz:          100
 
