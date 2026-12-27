@@ -734,7 +734,9 @@ class OpenVIOSLAMNode(Node):
     # ── Publishers ────────────────────────────────────────────────────────────
     def _publish_odometry(self, stamp):
         s = self._msckf.state
-        q, p, v = s.q_GI, s.p_GI, s.v_GI
+        # Odometry pose is in odom, twist in child_frame_id. The launch
+        # defines base_link coincident with the IMU, so no arm term here.
+        q, p, v = s.q_GI, s.p_GI, s.R_GI.T @ s.v_GI
 
         odom = Odometry()
         odom.header.stamp = stamp

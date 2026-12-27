@@ -30,6 +30,8 @@ Services Handled:
     /load_map   std_srvs/SetString — delegated from node, publishes status
 """
 
+from openvio_slam.utils.quaternion import quat_to_rot
+
 import struct
 import numpy as np
 from typing import List, Optional, Tuple
@@ -115,7 +117,8 @@ class OdometryPublisher:
         """
         qw, qx, qy, qz = float(q_GI[0]), float(q_GI[1]), float(q_GI[2]), float(q_GI[3])
         px, py, pz      = float(p_GI[0]), float(p_GI[1]), float(p_GI[2])
-        vx, vy, vz      = float(v_GI[0]), float(v_GI[1]), float(v_GI[2])
+        # The requested child frame must coincide with the IMU.
+        vx, vy, vz = map(float, quat_to_rot(q_GI).T @ v_GI)
 
         # ── Odometry message ─────────────────────────────
         odom = Odometry()
