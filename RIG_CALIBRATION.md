@@ -535,8 +535,8 @@ were changed during this check.
 ### Compare against the physical mount
 
 The operator confirmed approximately +50 mm left and +100 mm up. These
-are components in the assumed IMU axes. The fore-aft component remains
-unmeasured. The [offline measurement check](tools/check_rig_measurements.py)
+are components in the assumed IMU axes. We initially withheld the fore-aft component
+to check how well the solver could infer it. The [offline measurement check](tools/check_rig_measurements.py)
 fits each recording independently. It subtracts the contributions of the
 two supplied components from the velocity-change observations and solves
 for forward offset, bias and gravity. It also reports the unconstrained
@@ -550,3 +550,65 @@ python3 tools/check_rig_measurements.py --left-mm 50 --up-mm 100 \
 
 Use the checkerboard extraction caches from section 3. Positive X points
 forward. Negative X places the camera behind the IMU.
+
+The operator subsequently estimated the lens 16 mm behind the sensor.
+Adding `--forward-mm -16` checks the complete ruler vector
+(−16, +50, +100) mm, about 113 mm in length. The sensor board center
+and outside of the lens are only proxies for the actual sensing centers.
+The following table compares each free fit with that measurement.
+The constrained X column uses only the Y and Z measurements.
+
+| Capture | X with Y,Z fixed | Free fit distance from ruler | Gravity with XYZ fixed | Median velocity-change error free → XYZ fixed |
+|---|---:|---:|---:|---:|
+| Dec 24 guard | −12 mm | 43 mm | 9.365 m/s² | 0.02234 → 0.02351 m/s |
+| Dec 26 first | −44 mm | 36 mm | 9.315 m/s² | 0.01328 → 0.01349 m/s |
+| Dec 26 repeat | −74 mm | 65 mm | 9.326 m/s² | 0.02141 → 0.02283 m/s |
+| Dec 27 validation | −46 mm | 54 mm | 9.260 m/s² | 0.03225 → 0.03381 m/s |
+
+The residual changes little even when the fitted position moves several
+centimetres. Fixing the entire vector still leaves gravity low on every run.
+Treating the translation as the only unknown cannot resolve this discrepancy.
+
+### Evaluate a new motion sequence
+
+The independent 72 s recording contained 7,165 IMU samples and 1,788
+images. All images had 48 detected corners, 1,730 passed pose screening
+and 1,787 were inside the IMU span. Maximum header intervals were 11.1 ms
+for IMU and 78.0 ms for images. No reset occurred during capture.
+The fitted delay was −44.74 ms, within 1.03 ms of the December 26 repeat.
+The free position was (−54, +46, +62) mm and gravity was 9.197 m/s².
+Relative to the repeat, the rotation changed by 4.15° and translation by
+36.66 mm. Both fail the original repeatability checks.
+
+For the following replay all variants use the recorded lens model.
+The common scoring transform uses the first December 26 rotation
+and the new ruler translation. This changes the position reference
+slightly from section 8. We align on the first half second only.
+The two measured-arm rows keep that first rotation and replace the
+translation in the estimator. The final delay comes from the December 26
+repeat, chosen after inspecting the new timing estimate. Treat that row
+as exploratory.
+
+| Estimator input | Position RMS | Angle RMS | Fused tracks |
+|---|---:|---:|---:|
+| Default mount, 0 ms | 26.26 cm | 7.97° | 387 |
+| First fit, 0 ms | 15.70 cm | 27.71° | 811 |
+| First fit, −72.04 ms | 37.61 cm | 8.60° | 861 |
+| Measured arm, 0 ms | 28.53 cm | 22.37° | 748 |
+| Measured arm, −45.76 ms | 14.83 cm | 18.11° | 986 |
+
+All five traces share 1,635 board observations. The lowest position
+error came with more than twice the baseline angle error. **Keep the
+experimental profiles offline.** The falling position error by itself
+would hide an orientation regression. The next useful check is to
+compare gyro-only attitude with attitude before and after each visual
+update on these same frames. That can isolate where the discrepancy
+grows without another hand-held run.
+
+The isolated checkout passed 132 Python tests and the phone scheduler
+check. The six calibration tests passed again after adding the signed
+forward measurement. The USB hardware test remained excluded while the
+driver owned the port. Offline replay and tests competed with the live
+estimator after recording ended. The drop counter increased during that
+load. The saved recording preceded these jobs, and no new online work
+was added to the Pi pipeline.

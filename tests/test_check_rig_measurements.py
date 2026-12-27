@@ -14,6 +14,11 @@ def test_signed_measurements_in_mm_and_unknown_fore_aft():
     assert result['constrained_x_mm'] == pytest.approx(-35)
     assert result['constrained_gravity_m_s2'] == pytest.approx(9.81)
     assert result['constrained_median_m_s'] < 1e-9
+    assert 'measured_median_m_s' not in result
+    measured = check_axes(a, y, 50, 100, -35)
+    assert measured['distance_to_measured_mm'] < 1e-7
+    assert measured['measured_median_m_s'] < 1e-9
+    assert check_axes(a, y, 50, 100, 35)['distance_to_measured_mm'] == pytest.approx(70)
     wrong = check_axes(a, y, -50, 100)
     assert wrong['constrained_median_m_s'] > .01
     np.testing.assert_allclose(wrong['deviation_yz_mm'], [100, 0], atol=1e-7)
