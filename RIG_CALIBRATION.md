@@ -505,3 +505,48 @@ The operator estimated the lens about 50 mm left of the IMU. Firmware
 uses X forward, Y left and Z up. The initial +53 mm Y fit agrees with that
 observation, while the repeat gave +36 mm and the older control +90 mm.
 A lateral measurement cannot determine the length of the full vector.
+
+## 9. Power state and independent validation | 27 December 2026
+
+After a cold start, the same phone, mount and 23 mm target were confirmed.
+The phone requested 30 FPS. All 12 matched JPEG and 640×480 image pairs
+had identical pixels and the full checkerboard. The IMU and estimator
+used their local transport profiles. VIO initialized after 3.001 s.
+
+### Check power before changing feature counts
+
+The stationary rig started on battery. The operator connected the laptop
+charger without changing the phone settings or scene. Two 12 s timing-only
+probes measured rates from header timestamps within each subscription.
+
+| Laptop state | IMU Hz | Odom Hz | Odom age P95 | Longest IMU header interval |
+|---|---:|---:|---:|---:|
+| Battery | 99.58 | 8.14 | 456 ms | 11.1 ms |
+| Charger connected | 99.61 | 24.63 | 203 ms | 11.1 ms |
+
+The median reported CPU frequency across cores was sampled once a second.
+The median of 15 readings on either side of the power change rose from
+0.8 to 2.0 GHz. The estimator then processed 250 frames in 10 s with no
+increase in its queue drop counter. This is one power transition, with
+changing host load. Keep power state, temperature and clock behavior
+in the benchmark log on the Pi. No controller, queue or feature settings
+were changed during this check.
+
+### Compare against the physical mount
+
+The operator confirmed approximately +50 mm left and +100 mm up. These
+are components in the assumed IMU axes. The fore-aft component remains
+unmeasured. The [offline measurement check](tools/check_rig_measurements.py)
+fits each recording independently. It subtracts the contributions of the
+two supplied components from the velocity-change observations and solves
+for forward offset, bias and gravity. It also reports the unconstrained
+solution and residuals. Ruler values are treated as exact only for this
+sensitivity test. Nothing is loaded into the running estimator.
+
+```bash
+python3 tools/check_rig_measurements.py --left-mm 50 --up-mm 100 \
+    train.npz repeat.npz guard.npz validation.npz
+```
+
+Use the checkerboard extraction caches from section 3. Positive X points
+forward. Negative X places the camera behind the IMU.
