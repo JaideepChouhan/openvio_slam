@@ -71,7 +71,10 @@ def batch_stats(tracks, covariance, variance):
     return dict(tracks=len(tracks), dof=len(r), nis=nis, limit95=float(chi2.ppf(.95, len(r))))
 
 
-def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None):
+def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, trace_zupt=False):
+    if trace_zupt:
+        from tools.zupt_report import StopTrace
+        stop_trace = StopTrace(node)
     times = {"/imu": [], "/image": []}
     states, stamps, image_ns, decisions = [], [], [], []
     counters = dict(visual_batches=0, rejected_batches=0, limited_batches=0, fused_tracks=0)
@@ -149,6 +152,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None):
                     stamp = type(stamp)(sec=sec, nanosec=nanosec)
                 if not node._advance_to(stamp, timeout=0):
                     continue
+                if trace_zupt:
+                    stop_trace.finish_frame(timeline)
                 advance_ms.append(1000 * (time.perf_counter() - tick))
                 lags.append(timeline.lag_ns / 1e6)
                 residuals.append(timeline.cursor - ns)
@@ -179,6 +184,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None):
         raise RuntimeError("No initialized trajectory or feature candidates")
     data = dict(stamps=np.array(stamps), image_ns=np.array(image_ns), states=np.array(states),
                 decisions=np.array(decisions), covariance=msckf.state.P)
+    if trace_zupt:
+        data.update(stop_trace.arrays())
     for key in ("states", "covariance"):
         if not np.isfinite(data[key]).all():
             raise ValueError(f"Nonfinite {key}")
@@ -208,6 +215,8 @@ def main():
     parser.add_argument("--control", choices=("no-visual", "gyro"),
                         help="Suppress visual corrections, and for gyro also skip zero velocity. "
                              "Use gyro only to evaluate attitude with planar constraints off.")
+    parser.add_argument("--trace-zupt", action="store_true",
+                        help="Save physical IMU timestamps, angular speeds and stop updates")
     parser.add_argument("--trace-updates", action="store_true",
                         help="Log each visual Kalman correction. Adds overhead to replay.")
     parser.add_argument("--cv", type=int, default=1)
@@ -234,7 +243,7 @@ def main():
     node = OpenVIOSLAMNode()
     try:
         data = replay(node, load(node, args.bag, args.warmup_ms, args.portrait_v7, camera),
-                      round(args.camera_shift_ms * 1e6), args.trace_updates, args.control)
+                      round(args.camera_shift_ms * 1e6), args.trace_updates, args.control, args.trace_zupt)
         np.savez(args.output, **data)
         if args.reference:
             with np.load(args.reference) as ref:
