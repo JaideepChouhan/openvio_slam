@@ -282,6 +282,12 @@ three seconds and the camera check adds at least half a second. See the
 
 ## Estimator performance
 
+[Zero-velocity updates and motion detection](ZUPT.md) · [Stop decision audit](tools/zupt_report.py)
+
+The estimator logs motion state separately from velocity corrections. An
+uncertain low-flow interval can still receive a correction. Only
+`STATIONARY` indicates a confirmed stop in the detector.
+
 [Camera–IMU mounting, image geometry and FPS experiments](RIG_CALIBRATION.md)
 
 [MSCKF visual updates and filter consistency](MSCKF_CONSISTENCY.md)

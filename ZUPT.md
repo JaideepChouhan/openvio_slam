@@ -145,3 +145,66 @@ improvement. The validation run also had zero confirmed stops in the
 motion group, while 66 velocity corrections still passed there.
 The lateral capture was used during development. Its 21% position RMS
 improvement does not establish general accuracy.
+
+## 3. Transfer and cost checks
+
+Full MCAP replay used the measured arm and −45.764903 ms shift for
+both estimators. All comparisons use the same recorded camera intrinsics
+and initial rigid alignment, with no scale fitting. The final implementation
+is [2b22ebb](https://github.com/JaideepChouhan/openvio_slam/commit/2b22ebb).
+For each capture the physical decision stamps in the new trace matched
+the IMU headers exactly.
+
+| Capture | Poses | Position RMS cm | Angle RMS degrees | End error cm |
+|---|---:|---:|---:|---:|
+| Lateral stops | 1,178 | 9.41 → 9.51 | 2.15 → 2.43 | 15.38 → 15.08 |
+| Guard | 1,993 | 13.76 → 13.91 | 2.82 → 3.07 | 14.08 → 13.09 |
+| Repeat | 1,637 | 8.81 → 8.61 | 6.87 → 6.64 | 6.58 → 5.82 |
+| Validation | 1,637 | 18.26 → 18.57 | 3.08 → 3.09 | 26.08 → 26.55 |
+
+| Capture | All updates | Updates above 0.05 rad/s | Updates during visible motion | Confirmed stops during visible motion | Confirmed / quiet proxy samples |
+|---|---:|---:|---:|---:|---:|
+| Lateral stops | 2,918 → 2,834 | 292 → 259 | 82 → 80 | 0 / 1,775 | 1,849 / 2,076 |
+| Guard | 4,068 → 3,902 | 879 → 749 | 108 → 106 | 2 / 3,023 | 2,439 / 2,593 |
+| Repeat | 3,312 → 3,002 | 949 → 702 | 114 → 111 | 0 / 2,861 | 1,445 / 1,674 |
+| Validation | 3,533 → 3,425 | 214 → 182 | 70 → 64 | 0 / 2,488 | 1,631 / 2,805 |
+
+Counts are physical samples, not independent stop events. The detector
+is conservative on validation. Across the four runs, 2 of 10,147
+motion-warning samples were called STATIONARY. Corrections during those
+windows fell from 374 to 361, a much smaller effect. Position RMS
+improved on one of the four measured-mount runs. The unresolved question
+is how to estimate velocity during ambiguous low-flow intervals without
+relying on repeated zero-mean constraints.
+
+We also replayed the stationary 30 FPS bag using the repository settings.
+All 421 saved states matched exactly, including the 9.05 mm peak over
+the final 15 seconds. There were no resets across the seven final replays.
+The model still needs an independent long straight drive with a measured
+stop line and a fixed production camera calibration before use in SLAM.
+
+### Computation on the laptop
+
+Replaced the repeated conversions from deques to arrays and separate
+NumPy reductions with an update of three rolling sums and scalar norms.
+This costs constant work per sample and retains 20 pairs of scalars.
+No extra threads, camera processing, sensor queues or feature reductions
+are involved. Recording the per-sample trace is optional and offline only.
+
+On the 5,117 physical steps of the lateral replay, the detector loop
+took **204.1 → 25.6 ms** median process CPU time, an 87% reduction.
+Warm the window with the preceding 20 samples, take the exact physical
+intervals from integer IMU header differences, and reuse the same
+tracked flow decisions. Run one warmup and 12 paired passes with alternating
+order. Check for 2,918 and 2,834 accepted updates respectively. The
+median paired saving was 175 ms, around 0.34% of one core over 51 s.
+An earlier timing pass used differences of floating-point seconds.
+Two timer-boundary decisions differed. The integer-header version
+reproduces the full replay count.
+
+The percentage applies only to the detector. Full replay timing varied
+with laptop load and temperature. There is no evidence for an equivalent
+whole-pipeline speedup or a measured Raspberry Pi rate. The ROS build,
+169 software tests and phone scheduler test passed. The hardware protocol
+test was excluded. We kept the camera calibration, IMU profile, controller
+firmware and running ROS processes unchanged during the offline comparison.
