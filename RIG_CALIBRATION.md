@@ -468,3 +468,40 @@ Three offline checks examined sensitivity.
   1.26°, 1.34° and 1.36° respectively. Even at 1.50 s the offsets
   differed by 14.27 ms. These are exploratory checks on the same data.
   We kept the original solver settings and acceptance limits.
+
+## 8. Separate mounting and timing in replay | 26–27 December 2026
+
+We replayed each evaluation bag four times, with the recorded lens model,
+250 ms warmup, one OpenCV thread and one BLAS thread. We froze the first
+December 26 fit and changed only what the estimator received. Baseline
+uses the repository placeholder with zero time correction. Mount uses
+the fitted rotation and translation with zero time correction. Time uses
+only the −72.043 ms correction. Both applies the full experimental fit.
+
+To compare identical image timestamps, convert every estimated IMU pose
+to a camera pose using **one common** first-run mount. Solve the board
+pose from each frame, then align the two trajectories with a rigid transform
+from their first 0.5 s of common samples. No scale fitting or subsequent
+realignment. Each row reports RMS disagreement with the board. The board
+shares the camera stream with VIO and the evaluation mount has uncertainty.
+These numbers are a consistency check, with no external motion capture.
+
+| Input | Repeat position / angle, 1,633 frames | Guard position / angle, 1,992 frames | Repeat / guard fused tracks |
+|---|---:|---:|---:|
+| Baseline | 51.29 cm / 22.84° | 14.39 cm / 4.22° | 179 / 322 |
+| Mount | 10.22 cm / 5.47° | 24.63 cm / 6.50° | 364 / 740 |
+| Time | 44.38 cm / 9.36° | 21.61 cm / 25.86° | 131 / 426 |
+| Both | 14.87 cm / 10.52° | 27.95 cm / 16.30° | 370 / 999 |
+
+The mount alone improved the new repeat. Adding the time shift made
+both position and angle worse than the mount alone on both recordings.
+The older control degraded even with just the mount. Its 999 fused tracks
+in the combined trial illustrate why counting updates cannot establish
+accuracy. Neither the new mount nor the fitted delay became a default.
+All runs were offline. Laptop load varied, so we draw no CPU or Pi
+speed conclusions from the replay times.
+
+The operator estimated the lens about 50 mm left of the IMU. Firmware
+uses X forward, Y left and Z up. The initial +53 mm Y fit agrees with that
+observation, while the repeat gave +36 mm and the older control +90 mm.
+A lateral measurement cannot determine the length of the full vector.
