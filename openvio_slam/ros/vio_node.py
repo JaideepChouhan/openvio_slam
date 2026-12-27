@@ -19,7 +19,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
 from sensor_msgs.msg import Image, Imu, CameraInfo, PointCloud2, PointField
 from nav_msgs.msg import Odometry, Path
-from geometry_msgs.msg import TransformStamped, PoseStamped
+from geometry_msgs.msg import TransformStamped, PoseStamped, Vector3Stamped
 from tf2_ros import TransformBroadcaster
 
 import numpy as np
@@ -36,6 +36,7 @@ from openvio_slam.frontend.klt_tracker import KLTTracker
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
 from openvio_slam.imu.accel import AccelCalibration
+from openvio_slam.estimator.visual_velocity import VisualVelocity
 from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
@@ -76,6 +77,8 @@ class OpenVIOSLAMNode(Node):
         self._klt = KLTTracker()
         self._feature_mgr = None
         self._msckf = None
+        self._velocity_observer = self._visual_sample = None
+        self._velocity_pub = None
         self._initializer = VIOInitializer(config['init'])
         self._zupt = ZUPTDetector(config['constraints'])
         self._planar = PlanarConstraint(config['constraints'])
@@ -241,6 +244,7 @@ class OpenVIOSLAMNode(Node):
                 'max_map_points':  ma.get('max_map_points', 8000),
                 'cull_found_ratio': ma.get('cull_found_ratio', 0.15),
             },
+            'visual_velocity': es.get('visual_velocity', False) is True,
             'loop_closure': slam_cfg.get('loop_closure', {}),
             'extrinsic': {'R_IC': np.eye(3), 'p_IC': np.zeros(3)},
         }
@@ -318,6 +322,12 @@ class OpenVIOSLAMNode(Node):
         self._camera_model = PinholeCameraModel(cam_config)
         self._feature_mgr = FeatureManager(self._config['frontend'], self._camera_model)
         self._msckf = MSCKF(self._config['estimator'], self._camera_model, extrinsic)
+        if self._config['visual_velocity']:
+            if extrinsic['placeholder']:
+                self.get_logger().warn("Skipping visual velocity without a calibrated mount.")
+            else:
+                self._velocity_pub = self.create_publisher(
+                    Vector3Stamped, '/openvio/visual_velocity', 1)
 
         self._camera_ready = True
         self.get_logger().info(
@@ -356,6 +366,7 @@ class OpenVIOSLAMNode(Node):
         self._frame_id = 0
         self._prev_img = self._prev_kps = None
         self._anchor_generation = None
+        self._velocity_observer = self._visual_sample = None
         self._initializer = VIOInitializer(self._config['init'])
         self._zupt = ZUPTDetector(self._config['constraints'])
         self._visual_flow_valid = self._last_zupt_applied = False
@@ -404,6 +415,9 @@ class OpenVIOSLAMNode(Node):
                 return
             self._initializer.add_imu_measurement(gyro, accel, physical_dt)
             return
+
+        if self._velocity_observer is not None:
+            self._velocity_observer.integrate(gyro, accel, dt)
 
         # IMU propagation – short locked section
         with self._lock:
@@ -485,6 +499,8 @@ class OpenVIOSLAMNode(Node):
 
         # ─ 1. Compute visual data (no lock) ──────────────────────────────
         pts_curr, valid = self._track_features(gray)
+        if self._velocity_observer is not None:
+            self._observe_velocity(stamp, pts_curr, valid)
         new_pts, new_descs = self._extract_new_features(gray, valid)
 
         # ─ 2. MSCKF update (locked) ─────────────────────────────────────
@@ -509,6 +525,24 @@ class OpenVIOSLAMNode(Node):
         self._publish_odometry(stamp)
         self._prev_img = gray.copy()
         self._frame_times.append(time.time() - t0)
+
+    def _observe_velocity(self, stamp, pts, valid):
+        # Keep the old track indices until FeatureManager consumes this frame.
+        ns = stamp.sec*10**9 + stamp.nanosec
+        previous = current = np.empty((0, 2))
+        if valid.any():
+            c = self._camera_model
+            center, focal = (c.cx, c.cy), (c.fx, c.fy)
+            previous = (self._feature_mgr.current_pts[valid] - center) / focal
+            current = (pts[valid] - center) / focal
+        sample = self._velocity_observer.observe(ns, previous, current)
+        self._visual_sample = sample
+        if sample is not None:
+            msg = Vector3Stamped()
+            msg.header.stamp = stamp
+            msg.header.frame_id = 'base_link'
+            msg.vector.x, msg.vector.y, msg.vector.z = map(float, sample.body_mps)
+            self._velocity_pub.publish(msg)
 
     def _track_features(self, gray):
         """KLT tracking – returns (pts_curr, valid) or empty arrays.
@@ -574,6 +608,9 @@ class OpenVIOSLAMNode(Node):
         initial = init.get_initial_state()
         with self._lock:
             self._msckf.initialize_from(initial)
+        if self._velocity_pub is not None:
+            self._velocity_observer = VisualVelocity(
+                self._msckf.R_IC, self._msckf.p_IC, self._msckf.state.b_g)
         self._initialized = True
         self.get_logger().info(
             f"Static VIO initialized after {initial['gyro_average_s']:.3f}s. "

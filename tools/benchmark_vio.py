@@ -128,6 +128,7 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
         return filter_
 
     msckf = instrument(node._msckf)
+    velocities = []
     timeline = getattr(node, "_timeline", None)
     if hasattr(node, "_camera_offset_ns"):
         from openvio_slam.imu.timeline import camera_stamp
@@ -163,6 +164,9 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             node._process_frame(stamp, node._camera_model.undistort_image(gray))
             if node._initialized:
+                sample = getattr(node, '_visual_sample', None)
+                if sample is not None:
+                    velocities.append(sample)
                 s = msckf.state
                 stamps.append(t)
                 image_ns.append(original_ns)
@@ -184,6 +188,13 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
         raise RuntimeError("No initialized trajectory or feature candidates")
     data = dict(stamps=np.array(stamps), image_ns=np.array(image_ns), states=np.array(states),
                 decisions=np.array(decisions), covariance=msckf.state.P)
+    if getattr(node, '_velocity_pub', None) is not None:
+        data.update(
+            velocity_ns=np.array([[s.start_ns, s.end_ns] for s in velocities],
+                                 dtype=np.int64).reshape(-1, 2) - camera_shift_ns,
+            visual_mps=np.array([s.body_mps for s in velocities]).reshape(-1, 3),
+            depth_m=np.array([s.depth_m for s in velocities]),
+            coherence=np.array([s.coherence for s in velocities]))
     if trace_zupt:
         data.update(stop_trace.arrays())
     for key in ("states", "covariance"):

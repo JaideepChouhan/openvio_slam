@@ -1,0 +1,144 @@
+"""Causal mean IMU velocity from existing rectified tracks and specific force.
+
+Experimental independent observer. Assumes a dominant approximately constant
+depth over the fit interval. Never use as an independent MSCKF observation.
+"""
+from collections import deque
+from dataclasses import dataclass
+
+import numpy as np
+
+from openvio_slam.utils.so3 import exp_map
+
+
+def translation(previous, current, rotation):
+    """Return camera displacement / depth in the previous camera frame."""
+    if len(previous) < 10:
+        return None
+    q = current @ rotation[:, :2].T + rotation[:, 2]
+    if np.any(q[:, 2] <= 0.1) or not np.isfinite(q).all() or not np.isfinite(previous).all():
+        return None
+    q = q[:, :2] / q[:, 2, None]
+    diff = previous - q
+
+    def solve(points, delta):
+        center = points.mean(0)
+        c = points - center
+        spread = np.sum(c*c)
+        if spread < len(c)*.03**2:
+            return None
+        # delta = d_xy - points * d_z
+        dz = -np.sum(c*delta) / spread
+        dx, dy = delta.mean(0) + center*dz
+        return np.array([dx, dy, dz])
+
+    d = solve(q, diff)
+    if d is None:
+        return None
+    residual = np.linalg.norm(diff - d[:2] + q*d[2], axis=1)
+    good = residual < min(.008, max(.0015, 2.5*np.median(residual)))
+    if good.sum() < max(10, .6*len(q)):
+        return None
+    return solve(q[good], diff[good])
+
+
+@dataclass
+class Sample:
+    start_ns: int
+    end_ns: int
+    body_mps: np.ndarray
+    depth_m: float
+    coherence: float
+
+
+@dataclass
+class _Block:
+    dt: float
+    flow: np.ndarray
+    lever: np.ndarray
+    dv: np.ndarray
+    mean_dv: np.ndarray
+
+
+class VisualVelocity:
+    """Accumulate disjoint half-second blocks. All times are IMU times."""
+
+    def __init__(self, R_IC, p_IC, gyro_bias):
+        self.ic = R_IC
+        self.arm = p_IC
+        self.bias = gyro_bias.copy()
+        self.R = np.eye(3)
+        self.last_ns = None
+        self.blocks = deque(maxlen=3)
+        self.fit = deque(maxlen=16)
+        self.omega = self.force = None
+        self._begin(None)
+
+    def _begin(self, ns):
+        self.start_ns = ns
+        self.start_R = self.R
+        self.dp = np.zeros(3)
+        self.dv = np.zeros(3)
+        self.disp = np.zeros(3)
+        self.elapsed = 0.
+
+    def integrate(self, gyro, accel, dt):
+        w = gyro - self.bias
+        mid = w if self.omega is None else .5*(self.omega+w)
+        self.R = self.R @ exp_map(mid*dt)
+        f = self.R @ accel
+        a = f if self.force is None else .5*(self.force+f)
+        self.dp += (self.dv + .5*a*dt)*dt
+        self.dv += a*dt
+        self.omega, self.force = w, f
+        self.elapsed += dt
+
+    def observe(self, ns, previous, current):
+        """Consume every frame, including empty pairs, in normalized coordinates."""
+        last, self.last_ns = self.last_ns, ns
+        old, self.last_R = getattr(self, 'last_R', self.R), self.R
+        d = None
+        if last is not None and 0 < ns-last <= 120_000_000:
+            if abs(self.elapsed - (ns-self.start_ns)*1e-9) < 1e-6:
+                d = translation(previous, current, (old @ self.ic).T @ self.R @ self.ic)
+        if d is None:
+            if last is None or ns <= last or ns-last > 120_000_000:
+                self.fit.clear()
+            self.blocks.clear()
+            self._begin(ns)
+            return None
+        self.disp += old @ self.ic @ d
+        if ns-self.start_ns < 500_000_000:
+            return None
+        start, dt = self.start_ns, self.elapsed
+        lever = (self.R-self.start_R) @ self.arm / dt
+        block = _Block(dt, self.disp/dt, lever, self.dv, self.dp/dt)
+        self.blocks.append(block)
+        self._begin(ns)
+        return self._estimate(start, ns, block)
+
+    def _estimate(self, start, ns, block):
+        def change(a, b):
+            # Mean camera velocity difference, up to a constant acceleration.
+            return a.dv - a.mean_dv + b.mean_dv + b.lever - a.lever
+
+        if len(self.blocks) == 3:
+            a, b, c = self.blocks
+            # Unequal midpoint spacing matters with variable camera rates.
+            ratio = (b.dt+c.dt)/(a.dt+b.dt)
+            x = c.flow - b.flow - ratio*(b.flow-a.flow)
+            y = change(b, c) - ratio*change(a, b)
+            if x @ x > .06**2:
+                self.fit.append((ns, x @ x, x @ y, y @ y))
+        while self.fit and ns-self.fit[0][0] > 15_000_000_000:
+            self.fit.popleft()
+        if len(self.fit) < 3:
+            return None
+        xx, xy, yy = (sum(row[i] for row in self.fit) for i in (1, 2, 3))
+        depth = xy/xx
+        if not .1 < depth < 10 or yy <= 0:
+            return None
+        coherence = xy/np.sqrt(xx*yy)
+        if coherence < .8:
+            return None
+        return Sample(start, ns, self.R.T @ (depth*block.flow-block.lever), depth, coherence)

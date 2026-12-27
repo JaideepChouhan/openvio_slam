@@ -282,7 +282,7 @@ three seconds and the camera check adds at least half a second. See the
 
 ## Estimator performance
 
-[Zero-velocity updates and motion detection](ZUPT.md) · [Stop decision audit](tools/zupt_report.py)
+[Visual velocity and metric scale](VISUAL_VELOCITY.md) · [Zero-velocity updates and motion detection](ZUPT.md) · [Stop decision audit](tools/zupt_report.py)
 
 The estimator logs motion state separately from velocity corrections. An
 uncertain low-flow interval can still receive a correction. Only

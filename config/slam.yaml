@@ -13,6 +13,7 @@ frontend:
   n_levels:           8
 
 estimator:
+  visual_velocity: false  # experimental block mean, independent of MSCKF
   window_size:        12
   pixel_noise:        0.5
   chi2_threshold:     0.95
