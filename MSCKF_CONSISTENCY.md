@@ -146,3 +146,54 @@ PY
 ```
 
 The [consistency tests](tests/test_visual_consistency.py) also check that projected visual constraints leave common global translation and yaw unconstrained at a single linearization. That check is local. It cannot prove long-term observability consistency across changing linearization points. The main remaining risks are the unverified rigid transform, large position corrections on some turns, the existing scale fallback and the lack of an independently measured path. Validate those before enabling a new mounting configuration or claiming metric SLAM accuracy.
+
+## 5. Isolate the attitude drift on the physical rig | 27 December 2026
+
+We froze the first December 26 board fit for the estimator, with the
+recorded camera model, zero time shift and a 250 ms warmup. This is the
+mount-only experiment in the [rig report](RIG_CALIBRATION.md). To measure
+error, convert every state with the same first-fit rotation and ruler arm
+(−16, +50, +100) mm. Use every common accepted PnP timestamp per recording
+and align with a rigid transform on the first 0.5 s. The board is a camera
+reference with its own uncertainty. The camera is also used for tracking.
+
+The offline experiment reused the IMU increments, stationary decisions,
+feature observations and camera times from a full replay. Replaying the
+unmodified filter on these inputs reproduced every recorded state vector
+exactly on all three bags. We next suppressed the feature corrections
+alone, then both feature and zero-velocity corrections. The latter measures
+integrated gyro attitude after initialization. Its position is unusable.
+
+| Rotation RMS in degrees | Gyro | Gyro + zero velocity | Full e1e189b | Largest accepted visual rotation |
+|---|---:|---:|---:|---:|
+| Guard, Dec 24 | 2.77 | 2.84 | 6.50 | 2.76 |
+| Repeat, Dec 26 | 4.19 | 3.05 | 5.47 | 1.60 |
+| Validation, Dec 27 | 5.72 | 4.60 | 27.69 | 10.36 |
+
+### How a large heading correction passed
+
+At 28.498 s after the first initialized validation pose, 34 tracks gave
+646 projected residuals. The full innovation statistic was 356.2, below
+the 95% threshold of 706.24. The attitude moved 10.36° and gyro bias
+changed by 0.00609 rad/s in this one update. The estimated Z bias ended
+at −0.01519 rad/s against −0.00131 at startup. Subsequent propagation
+subtracts that bias on every step. With visual updates suppressed it
+ended at −0.00147 rad/s.
+
+For the six rows of the gain that update attitude and gyro bias, write
+B = K[θ,bg] and S = H P Hᵀ + R. The proposed correction d = B r has
+predicted covariance C = B S Bᵀ under the linear Gaussian model. Its
+squared normalized magnitude dᵀ C⁺ d was 120.47 versus a six-dimensional
+99% limit of 16.81. Many small residuals can hide a coherent outlier
+in the full upper-tail test. The full NIS arithmetic was correct.
+The original decision rule had no check on this concentration of error.
+Selection, shared image noise and model mismatch affect these nominal
+probabilities. The experiment isolates a filter failure mechanism without
+identifying the physical cause of every bad observation.
+
+For full MCAP controls use the same arguments as the mount-only run and
+add `--control no-visual` or `--control gyro` to
+[benchmark_vio.py](tools/benchmark_vio.py). Keep planar constraints off.
+Use `--trace-updates` separately for dense batch statistics, actual rotation
+and bias changes. Suppressed batches count as rejected. The controls still
+track features and are intended for accuracy comparisons only.

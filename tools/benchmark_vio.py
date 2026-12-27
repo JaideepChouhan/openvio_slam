@@ -71,7 +71,7 @@ def batch_stats(tracks, covariance, variance):
     return dict(tracks=len(tracks), dof=len(r), nis=nis, limit95=float(chi2.ppf(.95, len(r))))
 
 
-def replay(node, events, camera_shift_ns=0, trace_updates=False):
+def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None):
     times = {"/imu": [], "/image": []}
     states, stamps, image_ns, decisions = [], [], [], []
     counters = dict(visual_batches=0, rejected_batches=0, fused_tracks=0)
@@ -81,6 +81,12 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False):
             counters[name] += getattr(filter_, name, 0)
 
     def instrument(filter_):
+        # Keep tracking, projection and timestamp selection identical. The
+        # controls only suppress the indicated state/covariance corrections.
+        if control:
+            filter_._visual_update = lambda h, r: False
+            if control == "gyro":
+                filter_.update_zero_velocity = lambda sigma: None
         original = filter_._process_feature
         passed = []
 
@@ -99,6 +105,7 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False):
                 passed.clear()
                 before_r = filter_.state.R_GI
                 before_p = filter_.state.p_GI.copy()
+                before_bg = filter_.state.b_g.copy()
                 prior = filter_.state.P.copy()
                 rejected = getattr(filter_, "rejected_batches", 0)
                 update(features)
@@ -108,6 +115,7 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False):
                 print("visual correction", dict(
                     image_ns=original_ns, **batch_stats(passed, prior, filter_.meas_noise),
                     fused=getattr(filter_, "rejected_batches", 0) == rejected,
+                    gyro_bias_change_rad_s=(filter_.state.b_g - before_bg).tolist(),
                     angle_deg=float(np.rad2deg(np.linalg.norm(correction))),
                     distance_m=float(np.linalg.norm(filter_.state.p_GI - before_p))))
 
@@ -194,6 +202,9 @@ def main():
     parser.add_argument("--warmup-ms", type=int, default=0,
                         help="Skip early images for identical IMU coverage across offset trials")
     parser.add_argument("--extrinsic-yaml", type=Path, help="Use a different camera mount in replay")
+    parser.add_argument("--control", choices=("no-visual", "gyro"),
+                        help="Suppress visual corrections, and for gyro also skip zero velocity. "
+                             "Use gyro only to evaluate attitude with planar constraints off.")
     parser.add_argument("--trace-updates", action="store_true",
                         help="Log each visual Kalman correction. Adds overhead to replay.")
     parser.add_argument("--cv", type=int, default=1)
@@ -218,7 +229,7 @@ def main():
     node = OpenVIOSLAMNode()
     try:
         data = replay(node, load(node, args.bag, args.warmup_ms, args.portrait_v7, camera),
-                      round(args.camera_shift_ms * 1e6), args.trace_updates)
+                      round(args.camera_shift_ms * 1e6), args.trace_updates, args.control)
         np.savez(args.output, **data)
         if args.reference:
             with np.load(args.reference) as ref:
