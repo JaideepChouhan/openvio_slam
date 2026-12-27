@@ -413,21 +413,23 @@ class OpenVIOSLAMNode(Node):
             # A split integration step supplies no new stationary evidence.
             if not physical_dt:
                 return
-            zupt_imu_says_still = self._zupt.is_stationary()
+            # Keep every physical sample in the window. Evaluate its statistics
+            # only when the visual gate could permit a zero-velocity update.
             zupt_visually_confirmed = (
                 self._visual_flow_valid and
                 self._last_visual_flow_px < self._zupt_visual_flow_thresh
             )
-            if zupt_imu_says_still and zupt_visually_confirmed:
+            if zupt_visually_confirmed and self._zupt.is_stationary():
                 self._msckf.update_zero_velocity(self._zupt.zupt_noise)
                 self._last_zupt_applied = True
             else:
                 self._last_zupt_applied = False
 
-            for H_p, r_p, R_p in self._planar.get_pseudo_measurements(
-                    self._msckf.state.state_dim, self._msckf.state.R_GI):
-                r_p[0] = -self._msckf.state.v_GI[2]
-                self._msckf._kalman_update(H_p, r_p, R_p)
+            if self._planar.enabled:
+                for H_p, r_p, R_p in self._planar.get_pseudo_measurements(
+                        self._msckf.state.state_dim, self._msckf.state.R_GI):
+                    r_p[0] = -self._msckf.state.v_GI[2]
+                    self._msckf._kalman_update(H_p, r_p, R_p)
 
             # ── Position sanity clamp ─────────────────────────────────────────
             # If the filter has blown up (common symptom: position jumps to

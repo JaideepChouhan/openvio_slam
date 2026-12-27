@@ -91,3 +91,28 @@ def test_recovery_requires_coverage_and_is_bounded(duration, limit, reason):
     t.add(t.cursor + 60_000_000, 0., 0.)
     assert t.take(t.latest, **args) == (True, [])
     assert t.last_reset == ('imu_gap', 60_000_000)
+
+
+def test_motion_keeps_imu_history_without_unusable_constraint_work(monkeypatch):
+    pytest.importorskip('rclpy')
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'openvio_slam/ros'))
+    from vio_node import OpenVIOSLAMNode
+    from openvio_slam.constraints.zupt import ZUPTDetector
+    from threading import Lock
+
+    detector = ZUPTDetector({})
+    detector.is_stationary = Mock(wraps=detector.is_stationary)
+    node = Mock(_initialized=True, _lock=Lock(), _zupt=detector, _visual_flow_valid=True,
+                _last_visual_flow_px=2., _zupt_visual_flow_thresh=1.)
+    node._planar.enabled = False
+    node._msckf.state.p_GI = node._msckf.state.v_GI = np.zeros(3)
+    sample = (np.zeros(3), np.array([0., 0., 9.81]), .01, .01)
+    for _ in range(detector.window_size-1):
+        OpenVIOSLAMNode._integrate_sample(node, *sample)
+    detector.is_stationary.assert_not_called()
+    node._planar.get_pseudo_measurements.assert_not_called()
+    node._msckf.update_zero_velocity.assert_not_called()
+    node._last_visual_flow_px = 0.
+    OpenVIOSLAMNode._integrate_sample(node, *sample)
+    detector.is_stationary.assert_called_once()
+    node._msckf.update_zero_velocity.assert_called_once_with(detector.zupt_noise)

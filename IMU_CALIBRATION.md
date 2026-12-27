@@ -369,3 +369,123 @@ warmup. Over the last 15 seconds (373 poses), peak displacement from
 the first pose in that interval fell from 9.05 to 3.39 mm. End displacement
 rose from 0.72 to 0.78 mm. Neither run fused a visual track. A stable
 stationary trace is insufficient evidence of metric accuracy in motion.
+
+## 7. Why the metric result changes during motion
+
+**Keep the new calibration and endpoint mode opt-in.** The calibrated
+force is more consistent with board-derived velocity changes in section 5,
+but the estimator also uses that force to decide when to impose zero
+velocity. A small change at this gate can change the integrated trajectory
+and which features pass triangulation. The effect depends on camera timing
+and the lever arm.
+
+### Score only matching board views
+
+[Metric drift scoring](tools/metric_drift.py) matches image stamps exactly
+and uses the recorded lens model. Transform the IMU pose to the lens center
+with the same reference arm (−16, 50, 100) mm and first-fit rotation in
+every trace. Estimate rotation and translation over the first half second.
+Keep that rigid alignment and the measured 23 mm squares throughout.
+There is no scale adjustment. Vertical refers to the estimator's gravity
+axis. End error uses the norm of mean error over the final half second.
+The board provides an image-based reference with its own lens, timestamp
+and pose errors. These recordings informed development.
+
+For the first comparison, use the section 6 replay command with the
+unchanged config for baseline and both trial settings for the candidate.
+Repeat with the measured mount and `--camera-shift-ms -45.764903` for
+the second comparison. To make measured.yaml, copy the first-fit mount
+and replace only `extrinsic.p_IC` with `[-0.016, 0.050, 0.100]`.
+Pass the measured file to the scorer in both cases. Older extraction
+caches need the original bag to recover the first IMU header time.
+
+```bash
+python3 tools/metric_drift.py validation.npz measured.yaml \
+  baseline.npz trial.npz --bag validation
+```
+
+| Mount and time | Capture | Common views | Position RMS cm | Vertical RMS cm | Angle RMS degrees |
+|---|---|---:|---:|---:|---:|
+| First fit, 0 ms | Guard | 1,994 | 22.32 → 27.37 | 14.65 → 12.52 | 2.80 → 4.12 |
+| First fit, 0 ms | Repeat | 1,635 | 10.22 → 16.52 | 6.36 → 15.83 | 5.44 → 5.23 |
+| First fit, 0 ms | Validation | 1,637 | 11.77 → 23.20 | 6.55 → 17.10 | 4.40 → 10.22 |
+| Measured, −45.76 ms | Guard | 1,993 | 13.76 → 15.50 | 6.03 → 5.84 | 2.82 → 2.31 |
+| Measured, −45.76 ms | Repeat | 1,637 | 8.81 → 12.25 | 6.13 → 11.49 | 6.87 → 2.50 |
+| Measured, −45.76 ms | Validation | 1,637 | 18.26 → 8.24 | 9.30 → 4.64 | 3.08 → 4.11 |
+
+The repeat supplied the time offset. All comparisons are paired within
+a profile. The last row alone would suggest a 55% position improvement.
+The repeat instead gained 3.44 cm of error even though its horizontal
+component fell from 6.33 to 4.24 cm. Vertical error dominated that loss.
+There was no reset during these candidate replays.
+
+### Isolate the feedback path
+
+On validation with the first-fit mount and 0 ms, calibration alone gave
+22.56 cm and 2.93°. Endpoint integration alone gave 15.90 cm and 15.13°.
+Neither passed both criteria. For a controlled replay keep both settings
+enabled and feed only the stationary detector the original published
+acceleration (invert the affine correction before adding to its history).
+All other consumers continue to receive the corrected force. The
+`--control no-visual` comparison suppresses visual Kalman updates while
+retaining tracking and the image motion gate.
+
+| Validation input | No visual correction, position RMS | Full VIO position RMS | Full VIO vertical RMS |
+|---|---:|---:|---:|
+| Baseline | 14.13 cm | 11.77 cm | 6.55 cm |
+| Candidate, published gate input | 13.02 cm | 14.60 cm | 7.95 cm |
+| Candidate, calibrated gate input | 19.06 cm | 23.20 cm | 17.10 cm |
+
+Of 6,806 physical steps after startup, 130 crossed the inertial decision
+boundary. The prior image flow vetoed most of them. Only **11 final
+updates changed**. Both versions applied 3,537 common updates. Three
+disappeared at 42.426 s and eight appeared in bursts at 6.864, 27.115 and
+46.720 s relative to the first IMU timestamp. These are repeated decisions
+on overlapping windows. They are not independent observations.
+
+To check physical plausibility, subtract the rotated ruler arm from the
+board-derived camera position, shift its times by the validation fit
+(−44.74 ms), interpolate and difference across ±0.2 s. Around 6.864 s the
+mean speed estimate was 0.096 m/s, and around 42.426 s it was 0.131 m/s.
+The first six seconds had a median of 0.00041 m/s. This measures nearby
+motion, not exact instantaneous velocity. Neither gate consistently
+identifies rest. A steady turn can have almost zero variance of angular
+speed. The detector also reuses the preceding image displacement during
+the next IMU interval.
+
+An offline alternative decided once after each current frame's flow,
+keeping the same per-update noise and the measured timing profile. It
+gave 10.82 cm / 11.81° on guard, 12.31 cm / 2.12° on repeat and
+34.23 cm / 8.29° on validation. It changes both update rate and timing.
+We discarded it. The next experiment should measure stationary confidence
+through starts and stops with known distances and account for repeated
+use of the same flow evidence. Keep camera timing fixed for that test.
+
+### Computation and acceptance
+
+Two changes are safe to use independently of the calibration. Keep
+every physical IMU sample in the detector history, but skip its variance
+and mean calculations when the visual gate already excludes a correction.
+Also skip constructing a rotation matrix for disabled planar constraints.
+This removes 3,253 of 6,806 detector evaluations in the validation loop
+and all 6,806 disabled planar calls. No extra buffering, feature reduction
+or change to the sampling rate is required.
+
+For a small CPU comparison, feed the captured gyro, calibrated force and
+visual decisions through the two constraint paths, excluding propagation
+and the Kalman correction. Use one warmup and 12 paired passes in alternating
+order with process CPU time. The detector begins empty in this microbenchmark.
+Exclude the first 19 samples from the decision count. Median CPU time for
+the loop fell from 480 to 195 ms, with a median paired saving of 282 ms
+over about 68 s. That is about 0.4% of one laptop core. This measurement
+does not predict Pi throughput or a percentage gain for the full system.
+
+Two full validation replays from an isolated source tree matched the
+pre-optimization references with `--reference` on both baseline and
+candidate settings. Image stamps and feature decisions matched exactly.
+The maximum absolute difference in saved states and final covariance was
+zero. One-thread estimator replay consumed 16.37 and 15.54 CPU seconds
+respectively for 71.99 s of data, excluding loading, transport and the
+dashboard. Those timings vary with host load and temperature. The ROS
+build, 150 software tests and phone scheduler check passed. The serial
+hardware test was excluded. No firmware or live sensor profile changed.
