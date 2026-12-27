@@ -6,9 +6,8 @@ depth over the fit interval. Never use as an independent MSCKF observation.
 from collections import deque
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
-
-from openvio_slam.utils.so3 import exp_map
 
 
 def translation(previous, current, rotation):
@@ -61,13 +60,18 @@ class _Block:
 
 
 class VisualVelocity:
-    """Accumulate disjoint half-second blocks. All times are IMU times."""
+    """Accumulate disjoint blocks. All times are IMU times."""
 
-    def __init__(self, R_IC, p_IC, gyro_bias):
+    def __init__(self, R_IC, p_IC, gyro_bias, *, block_s=.7, calibration=None):
+        if not .25 <= block_s <= 2.:
+            raise ValueError("Expected block duration between 0.25 and 2 s")
+        self.block_ns = round(block_s*1e9)
+        self.calibration = calibration
         self.ic = R_IC
         self.arm = p_IC
         self.bias = gyro_bias.copy()
         self.R = np.eye(3)
+        self.last_R = self.R
         self.last_ns = None
         self.blocks = deque(maxlen=3)
         self.fit = deque(maxlen=16)
@@ -85,7 +89,10 @@ class VisualVelocity:
     def integrate(self, gyro, accel, dt):
         w = gyro - self.bias
         mid = w if self.omega is None else .5*(self.omega+w)
-        self.R = self.R @ exp_map(mid*dt)
+        self.R = self.R @ cv2.Rodrigues(mid*dt)[0]
+        if self.calibration is not None:
+            accel = accel.copy()
+            self.calibration.apply_in_place(accel)
         f = self.R @ accel
         a = f if self.force is None else .5*(self.force+f)
         self.dp += (self.dv + .5*a*dt)*dt
@@ -96,7 +103,7 @@ class VisualVelocity:
     def observe(self, ns, previous, current):
         """Consume every frame, including empty pairs, in normalized coordinates."""
         last, self.last_ns = self.last_ns, ns
-        old, self.last_R = getattr(self, 'last_R', self.R), self.R
+        old, self.last_R = self.last_R, self.R
         d = None
         if last is not None and 0 < ns-last <= 120_000_000:
             if abs(self.elapsed - (ns-self.start_ns)*1e-9) < 1e-6:
@@ -108,7 +115,7 @@ class VisualVelocity:
             self._begin(ns)
             return None
         self.disp += old @ self.ic @ d
-        if ns-self.start_ns < 500_000_000:
+        if ns-self.start_ns < self.block_ns:
             return None
         start, dt = self.start_ns, self.elapsed
         lever = (self.R-self.start_R) @ self.arm / dt

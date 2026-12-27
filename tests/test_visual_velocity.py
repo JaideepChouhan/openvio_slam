@@ -85,4 +85,53 @@ def test_score_compensates_lever_and_uses_exact_windows():
     for name in ['observer', 'msckf']:
         assert result[name]['rmse_mps'] < 1e-12
         assert result[name]['gain'] == pytest.approx(1.)
+        assert result[name]['speed_ratio'] == pytest.approx(1.)
+        assert result[name]['alignment'] == pytest.approx(1.)
     assert score(trace, times+1, wc, board, ic, arm)['matched'] == 0
+
+
+def test_observer_calibration_keeps_shared_imu_inputs_unchanged():
+    from openvio_slam.imu.accel import AccelCalibration
+    profile = AccelCalibration(dict(offset_mps2=[.5, 1., 2.], gain=2.))
+    obs = VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3), calibration=profile)
+    a = np.array([1., 2., 3.])
+    obs.integrate(np.zeros(3), a, .01)
+    np.testing.assert_array_equal(a, [1., 2., 3.])
+    np.testing.assert_allclose(obs.dv, [.01, .02, .02])
+
+
+def test_reject_double_accel_correction(tmp_path):
+    pytest.importorskip('rclpy')
+    from unittest.mock import Mock
+    import yaml
+    from openvio_slam.ros.vio_node import OpenVIOSLAMNode
+    profile = dict(offset_mps2=[0., 0., 0.], gain=1.)
+    path = tmp_path / 'slam.yaml'
+    path.write_text(yaml.safe_dump(dict(imu=dict(accel_calibration=profile),
+                                        estimator=dict(visual_velocity=True,
+                                                       visual_velocity_accel_calibration=profile))))
+    node = Mock()
+    node.get_parameter.return_value.value = str(path)
+    with pytest.raises(ValueError, match='global or observer-only'):
+        OpenVIOSLAMNode._load_config(node)
+
+
+def test_rotation_about_imu_removes_camera_lever_velocity():
+    # A rotation about the optical axis with a displaced camera produces
+    # real parallax, even with zero IMU translation.
+    arm = np.array([.2, .05, 0.])
+    obs = VisualVelocity(np.eye(3), arm, np.zeros(3), block_s=.5)
+    obs.observe(0, POINTS, POINTS)
+    rays = np.column_stack((POINTS, np.ones(len(POINTS))))
+    out = []
+    for i in range(1, 151):
+        old = obs.R
+        obs.integrate(np.array([0., 0., .6*np.sin(.12*i)]), np.array([0., 0., 9.81]), .04)
+        current = ((rays+arm) @ old.T) @ obs.R - arm
+        sample = obs.observe(i*40_000_000, POINTS, current[:, :2])
+        if sample:
+            out.append(sample)
+    assert out
+    for sample in out:
+        assert sample.depth_m == pytest.approx(1.)
+        np.testing.assert_allclose(sample.body_mps, 0., atol=1e-10)

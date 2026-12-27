@@ -51,7 +51,7 @@ def test_visual_gate(monkeypatch, tracks, flow, expected):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'openvio_slam/ros'))
     from vio_node import OpenVIOSLAMNode
     init = averaged([0., 0., 9.81])
-    node = Mock(_initialized=False, _initializer=init, _anchor_generation=None,
+    node = Mock(_initialized=False, _initializer=init, _anchor_generation=None, _velocity_pub=None,
                 _zupt_min_features=15, _zupt_visual_flow_thresh=1., _lock=Lock())
     xy = np.zeros((20, 2))
     node._orb.detect_and_describe.return_value = xy, None

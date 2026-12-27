@@ -48,8 +48,14 @@ def score(trace, stamps, wc, board, ic, arm):
         metrics = dict(rmse_mps=float(np.sqrt(error.mean())))
         if moving.any():
             ref = reference[moving]
+            # Gain combines speed scale with direction agreement. Report
+            # both terms so a direction error isn't mistaken for a depth bias.
+            pred = prediction[moving]
+            ratio = float(np.linalg.norm(pred)/np.linalg.norm(ref))
+            gain = float(np.sum(pred*ref)/np.sum(ref*ref))
             metrics.update(motion_rmse_mps=float(np.sqrt(error[moving].mean())),
-                           gain=float(np.sum(prediction[moving]*ref)/np.sum(ref*ref)))
+                           gain=gain, speed_ratio=ratio,
+                           alignment=gain/ratio if ratio else None)
         result[name] = metrics
     return result
 

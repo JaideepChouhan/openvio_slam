@@ -192,6 +192,13 @@ class OpenVIOSLAMNode(Node):
 
         profile = im.get('accel_calibration')
         self._accel_calibration = None if profile is None else AccelCalibration(profile)
+        local = es.get('visual_velocity_accel_calibration')
+        if local is not None and profile is not None:
+            raise ValueError('Choose either global or observer-only accelerometer calibration')
+        self._velocity_calibration = None if local is None else AccelCalibration(local)
+        self._velocity_block_s = float(es.get('visual_velocity_block_s', .7))
+        if not .25 <= self._velocity_block_s <= 2.:
+            raise ValueError('Invalid visual_velocity_block_s')
         return {
             'frontend': {
                 'n_features':     fe.get('n_features', self.get_parameter('n_features').value),
@@ -322,6 +329,7 @@ class OpenVIOSLAMNode(Node):
         self._camera_model = PinholeCameraModel(cam_config)
         self._feature_mgr = FeatureManager(self._config['frontend'], self._camera_model)
         self._msckf = MSCKF(self._config['estimator'], self._camera_model, extrinsic)
+        self._mount_ready = not extrinsic['placeholder']
         if self._config['visual_velocity']:
             if extrinsic['placeholder']:
                 self.get_logger().warn("Skipping visual velocity without a calibrated mount.")
@@ -375,8 +383,9 @@ class OpenVIOSLAMNode(Node):
         with self._map_lock:
             self._map_pts_count = self._map_write_ptr = 0
         self._feature_mgr = FeatureManager(self._config['frontend'], self._camera_model)
-        self._msckf = MSCKF(self._config['estimator'], self._camera_model,
-                            self._load_extrinsic_yaml())
+        extrinsic = self._load_extrinsic_yaml()
+        self._mount_ready = not extrinsic['placeholder']
+        self._msckf = MSCKF(self._config['estimator'], self._camera_model, extrinsic)
 
     def _advance_to(self, stamp, timeout=.05):
         ns = stamp.sec * 10**9 + stamp.nanosec
@@ -608,9 +617,10 @@ class OpenVIOSLAMNode(Node):
         initial = init.get_initial_state()
         with self._lock:
             self._msckf.initialize_from(initial)
-        if self._velocity_pub is not None:
+        if self._velocity_pub is not None and self._mount_ready:
             self._velocity_observer = VisualVelocity(
-                self._msckf.R_IC, self._msckf.p_IC, self._msckf.state.b_g)
+                self._msckf.R_IC, self._msckf.p_IC, self._msckf.state.b_g,
+                block_s=self._velocity_block_s, calibration=self._velocity_calibration)
         self._initialized = True
         self.get_logger().info(
             f"Static VIO initialized after {initial['gyro_average_s']:.3f}s. "
