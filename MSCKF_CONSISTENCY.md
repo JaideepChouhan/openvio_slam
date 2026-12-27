@@ -197,3 +197,73 @@ add `--control no-visual` or `--control gyro` to
 Use `--trace-updates` separately for dense batch statistics, actual rotation
 and bias changes. Suppressed batches count as rejected. The controls still
 track features and are intended for accuracy comparisons only.
+
+## 6. Limit the inconsistent direction
+
+### Experiments before choosing a gain
+
+All variants below kept the existing per-track and full-batch tests. With
+the same first-fit validation input, rejecting the entire batch above the
+six-dimensional 99% limit reduced angle RMS from 27.69° to 5.15°, but
+position RMS grew from 15.69 to 30.40 cm. Freezing visual gyro-bias gains
+gave 8.98° and 17.36 cm. Multiplying the entire gain by the Huber weight
+gave 4.71° and 23.79 cm. Those changes affect useful constraints as well.
+
+### Mathematics
+
+Keep the same QR, full NIS, degrees of freedom and tail energy. For a
+passing batch, apply the following calculation to the innovation coordinates
+already used for the gain. The QR tail has zero gain. Let L = P Hᵀ = K S.
+Use the attitude and gyro-bias rows only to find the suspect direction.
+Use that direction to modify the gain of **every** correlated state,
+including camera clones.
+
+1. Compute C = B L[θ,bg]ᵀ and d = B r. Symmetrize the 6×6 C and retain
+   positive eigenvalues above max(10⁻¹⁰ λmax, 10⁻²²). Let k be this rank.
+   Skip rank zero. The supported directions may number fewer than six.
+2. Compute t = dᵀ C⁺ d in that basis and c = χ²(k, 0.99). Keep the
+   original gain if t ≤ c. Otherwise set w = √(c/t).
+3. Let u = Bᵀ C⁺ d. Then uᵀ S u = uᵀ r = t. Use
+   K′ = K − (1−w) (L u) uᵀ / t. This scales one whitened innovation
+   direction. Corrections orthogonal to that direction are preserved.
+4. Apply K′ r and use K′ in **both** Joseph covariance terms followed
+   by the usual right-error reset. The simplified optimal-gain covariance
+   subtraction would be incorrect with K′. The weight depends on the
+   observed residual, so this is a robust covariance approximation.
+
+The [filter](openvio_slam/estimator/msckf.py) uses a cached chi-square
+threshold. `estimator.attitude_confidence` in [slam.yaml](config/slam.yaml)
+defaults to 0.99. Set it to 1 to disable. The visual correction and gyro
+bias are linked by the filter. No independent angle clip, fixed bias
+or second measurement was introduced.
+
+### Matched results
+
+Each pair below uses the same timestamps. The board counts differ
+slightly from the multi-offset comparisons in the rig report because
+this comparison uses only zero-shift runs.
+
+| Recording | Poses | Angle RMS before → after | Position RMS before → after | Limited / proposed batches | Tracks fused before → after |
+|---|---:|---:|---:|---:|---:|
+| Guard | 1,994 | 6.50° → 2.80° | 25.01 → 22.32 cm | 11 / 46 | 740 → 742 |
+| Repeat | 1,635 | 5.47° → 5.44° | 10.22 → 10.22 cm | 1 / 21 | 364 → 365 |
+| Validation | 1,637 | 27.69° → 4.40° | 15.69 → 11.77 cm | 18 / 38 | 811 → 811 |
+
+On validation, maximum gyro-bias departure from initialization fell from
+16.20 to 6.36 mrad/s. The largest single rotation fell from 10.36° to
+5.89°. The repeat remains worse in angle than its 3.05° no-visual control.
+These bags informed the design. Reserve a new motion run for independent
+acceptance. The camera extrinsics and timestamp correction are still
+experimental.
+
+### Deployment boundary
+
+Forcing the same weighting on the repository's uncalibrated identity
+mount made guard angle RMS grow from about 4.22° to 11.70°. At 99.9%
+confidence it grew to 15.80°. A wrong transform changes which innovation
+directions the filter interprets as attitude. The ROS loader therefore
+preserves legacy behavior for a missing mount or a file explicitly marked
+`calibration_info.n_frames_used: 0`. An identity matrix alone is never
+used to infer calibration status. User-supplied transforms without that
+marker use the configured confidence. Keep a mismatched profile out of
+deployment. No experimental rig parameters were installed.

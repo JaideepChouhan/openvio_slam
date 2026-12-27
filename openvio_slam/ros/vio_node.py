@@ -203,6 +203,7 @@ class OpenVIOSLAMNode(Node):
                 'window_size':       es.get('window_size', self.get_parameter('window_size').value),
                 'pixel_noise':       es.get('pixel_noise', 1.0),
                 'chi2_threshold':    es.get('chi2_threshold', 0.95),
+                'attitude_confidence': es.get('attitude_confidence', 0.99),
                 'gyro_noise':        im.get('gyro_noise', self.get_parameter('gyro_noise').value),
                 'accel_noise':       im.get('accel_noise', self.get_parameter('accel_noise').value),
                 'gyro_bias_walk':    im.get('gyro_bias_walk', 0.0002),   # was 0.0001 - typical phone IMU
@@ -255,12 +256,17 @@ class OpenVIOSLAMNode(Node):
                 ext = data.get('extrinsic', data)
                 R_IC = np.array(ext['R_IC'], dtype=np.float64).reshape(3, 3)
                 p_IC = np.array(ext['p_IC'], dtype=np.float64).ravel()
-                self.get_logger().info(f"✅ Extrinsic loaded: {p}")
-                return {'R_IC': R_IC, 'p_IC': p_IC}
+                placeholder = (data.get('calibration_info') or {}).get('n_frames_used') == 0
+                if placeholder:
+                    self.get_logger().warn(
+                        f"Uncalibrated mount in {p}. Visual attitude limiter disabled.")
+                else:
+                    self.get_logger().info(f"Extrinsic loaded: {p}")
+                return {'R_IC': R_IC, 'p_IC': p_IC, 'placeholder': placeholder}
             except Exception:
                 continue
-        self.get_logger().warn("⚠️  extrinsic.yaml not found — using identity.")
-        return {'R_IC': np.eye(3), 'p_IC': np.zeros(3)}
+        self.get_logger().warn("Missing mount. Using identity with visual attitude limiter disabled.")
+        return {'R_IC': np.eye(3), 'p_IC': np.zeros(3), 'placeholder': True}
 
     def _sanity_check_noise(self, est_cfg: dict):
         """Warn loudly if loaded IMU noise parameters look physically wrong.
@@ -824,6 +830,7 @@ class OpenVIOSLAMNode(Node):
             f"  Frames: {self._frame_id} | Avg: {avg_ms:.1f}ms | "
             f"Features: {n_feats} | MapPts: {n_map} | "
             f"Visual batches rejected: {self._msckf.rejected_batches}/{self._msckf.visual_batches} | "
+            f"Limited: {self._msckf.limited_batches} | "
             f"Fused tracks: {self._msckf.fused_tracks} | "
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
             f"Sync lag: {self._timeline.lag_ns / 1e6:.1f}ms | Sync rejects: {dict(self._timeline.rejected)} | "

@@ -263,3 +263,85 @@ def test_static_gravity_posterior_matches_simulated_tilt_and_bias():
     scale = np.sqrt(np.diag(simulated))
     assert np.max(np.abs((block - simulated) / np.outer(scale, scale))) < .03
     assert np.linalg.eigvalsh(p).min() > 0
+
+
+def test_coherent_attitude_outlier_in_large_batch_uses_rank_one_limit():
+    """A single outlying direction can pass the full, high-DOF gate."""
+    from scipy.stats import chi2
+    from openvio_slam.utils.so3 import log_map
+
+    f = make_filter()
+    control = make_filter(attitude_confidence=1.)
+    n = f.state.state_dim
+    h = np.zeros((100, n))
+    h[0, 2] = 100.
+    h[1, 3] = 100.
+    p = f.state.P.copy()
+    r = np.zeros(100)
+    variance = p[2, 2]*100**2 + f.meas_noise
+    r[0] = 5*np.sqrt(variance)
+    r[1] = .25
+    assert control._visual_update(h, r)
+    assert f._visual_update(h, r)
+    assert f.limited_batches == 1 and control.limited_batches == 0
+    # Only yaw is observable in this six-row projection.
+    weight = np.sqrt(chi2.ppf(.99, 1)) / 5
+    np.testing.assert_allclose(log_map(f.state.R_GI),
+                               weight*log_map(control.state.R_GI), atol=1e-12)
+    np.testing.assert_allclose(f.state.p_GI, control.state.p_GI, atol=1e-12)
+    gain = weight*p[2, 2]*100/variance
+    expected = (1-100*gain)**2*p[2, 2]+gain**2*f.meas_noise
+    np.testing.assert_allclose(f.state.P[2, 2], expected, atol=1e-12)
+    assert f.state.P[2, 2] > control.state.P[2, 2]
+    assert np.linalg.eigvalsh(f.state.P).min() > 0.
+
+
+def test_directional_gain_matches_whitened_projection_with_cross_covariance():
+    from scipy.stats import chi2
+    from openvio_slam.estimator.msckf import _attitude_gain
+
+    rng = np.random.default_rng(49)
+    a = rng.normal(size=(24, 24))
+    p = a @ a.T + np.eye(24)
+    h = rng.normal(size=(12, 24))
+    cross = p @ h.T
+    s = h @ cross + np.eye(12)
+    lower = np.linalg.cholesky(s)
+    k = np.linalg.solve(s, cross.T).T
+    z = rng.normal(size=12)*8
+    r = lower @ z
+    # Use the right singular vectors of the whitened gain independently.
+    indices = np.r_[0:3, 9:12]
+    basis = np.linalg.svd(k[indices] @ lower, full_matrices=False)[2]
+    direction = basis.T @ (basis @ z)
+    length = np.linalg.norm(direction)
+    radius = np.sqrt(chi2.ppf(.99, 6))
+    assert length > radius
+    direction /= length
+    shrink = np.eye(12) - (1-radius/length)*np.outer(direction, direction)
+    robust = _attitude_gain(k, cross, r, .99)
+    np.testing.assert_allclose(robust @ lower, k @ lower @ shrink, atol=1e-11)
+    np.testing.assert_allclose(robust[indices] @ r, k[indices] @ r * radius/length, atol=1e-11)
+    assert _attitude_gain(k, cross, r*.001, .99) is k
+
+
+def test_zero_information_and_invalid_attitude_confidence():
+    import pytest
+    for confidence in (0., 1.2, np.nan):
+        with pytest.raises(ValueError, match='attitude_confidence'):
+            make_filter(attitude_confidence=confidence)
+    f = make_filter()
+    p = f.state.P.copy()
+    assert f._visual_update(np.zeros((5, len(p))), np.zeros(5))
+    assert f.limited_batches == 0
+    np.testing.assert_array_equal(p, f.state.P)
+
+
+def test_placeholder_keeps_legacy_gain_without_guessing_from_rotation():
+    reference = make_filter()
+    # Identity can be a real mount. Only explicit placeholder metadata
+    # should override the configured limiter.
+    assert reference.attitude_confidence == .99
+    f = MSCKF(dict(attitude_confidence=.99), reference.camera,
+              dict(R_IC=np.eye(3), p_IC=np.zeros(3), placeholder=True))
+    assert f.attitude_confidence == 1.

@@ -74,7 +74,7 @@ def batch_stats(tracks, covariance, variance):
 def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None):
     times = {"/imu": [], "/image": []}
     states, stamps, image_ns, decisions = [], [], [], []
-    counters = dict(visual_batches=0, rejected_batches=0, fused_tracks=0)
+    counters = dict(visual_batches=0, rejected_batches=0, limited_batches=0, fused_tracks=0)
 
     def collect_stats(filter_):
         for name in counters:
@@ -107,6 +107,7 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None):
                 before_p = filter_.state.p_GI.copy()
                 before_bg = filter_.state.b_g.copy()
                 prior = filter_.state.P.copy()
+                limited = getattr(filter_, "limited_batches", 0)
                 rejected = getattr(filter_, "rejected_batches", 0)
                 update(features)
                 if not passed:
@@ -115,6 +116,7 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None):
                 print("visual correction", dict(
                     image_ns=original_ns, **batch_stats(passed, prior, filter_.meas_noise),
                     fused=getattr(filter_, "rejected_batches", 0) == rejected,
+                    limited=getattr(filter_, "limited_batches", 0) != limited,
                     gyro_bias_change_rad_s=(filter_.state.b_g - before_bg).tolist(),
                     angle_deg=float(np.rad2deg(np.linalg.norm(correction))),
                     distance_m=float(np.linalg.norm(filter_.state.p_GI - before_p))))

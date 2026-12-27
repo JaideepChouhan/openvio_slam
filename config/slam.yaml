@@ -16,6 +16,7 @@ estimator:
   window_size:        12
   pixel_noise:        0.5
   chi2_threshold:     0.95
+  attitude_confidence: 0.99  # Visual attitude/bias Huber threshold. 1 disables it.
 
 imu:
   gyro_noise:       0.005      # rad/s/√Hz, MPU-9250 range

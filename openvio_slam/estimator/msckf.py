@@ -29,6 +29,36 @@ def _nis_limit(confidence, dof):
     return float(chi2.ppf(confidence, df=dof))
 
 
+_ATTITUDE_BIAS = np.r_[0:3, 9:12]
+
+
+def _attitude_gain(gain, cross, residual, confidence):
+    """Huber bound on the predicted attitude and gyro-bias correction.
+
+    For the optimal gain K, K S = P H.T = cross. Hence the covariance
+    of the six proposed corrections is B S B.T = B cross[rows].T,
+    where B selects six rows of K. Small batches can have rank below six.
+    """
+    b = gain[_ATTITUDE_BIAS]
+    cov = b @ cross[_ATTITUDE_BIAS].T
+    values, basis = np.linalg.eigh((cov + cov.T) * .5)
+    keep = values > max(values[-1] * 1e-10, 1e-22)
+    rank = int(keep.sum())
+    if not rank:
+        return gain
+    components = basis[:, keep].T @ (b @ residual)
+    score = np.sum(components**2 / values[keep])
+    limit = _nis_limit(confidence, rank)
+    if score <= limit:
+        return gain
+
+    # u.T r = u.T S u = score. Scale just this innovation direction
+    # across the complete state, preserving all orthogonal information.
+    u = (basis[:, keep] @ (components / values[keep])) @ b
+    weight = np.sqrt(limit / score)
+    return gain - ((1 - weight) / score) * np.outer(cross @ u, u)
+
+
 class MSCKF:
     """
     Multi-State Constraint Kalman Filter.
@@ -69,6 +99,14 @@ class MSCKF:
         # elimination. Isotropic pixel noise is anisotropic in normalized space.
         self._pixel_scale = np.array([camera_model.fx, camera_model.fy])
         self.meas_noise = sigma_px**2
+        self.attitude_confidence = config.get('attitude_confidence', .99)
+        if not 0 < self.attitude_confidence <= 1:
+            raise ValueError("attitude_confidence must be in (0, 1]")
+        # The six selected rows depend on the camera-to-IMU transform.
+        # Reweighting with the known placeholder regressed recorded turns.
+        if extrinsic.get('placeholder', False):
+            self.attitude_confidence = 1.
+        self.limited_batches = 0
 
     def initialize_from(self, initial):
         """Transfer the stationary estimates to a fresh filter."""
@@ -321,11 +359,18 @@ class MSCKF:
             if not np.isfinite(nis) or nis > _nis_limit(self.confidence, gate_dof):
                 return False
             K = solved[:, :-1].T
+            if self.attitude_confidence < 1:
+                robust = _attitude_gain(K, cross, r, self.attitude_confidence)
+                if robust is not K:
+                    self.limited_batches += 1
+                    K = robust
         else:
             K = np.linalg.solve(S.T, cross.T).T
 
         delta_x = K @ r
         n = self.state.state_dim
+        # Joseph form uses the gain actually applied, including any
+        # attenuation. P - K H P alone assumes the optimal linear gain.
         I_KH = np.eye(n) - K @ H
         posterior = I_KH @ P @ I_KH.T + K @ R_noise @ K.T
         self.state.inject_correction(delta_x, posterior)
