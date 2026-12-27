@@ -78,3 +78,34 @@ def test_paired_scoring_requires_both_timestamps():
     for item in (a, b):
         np.testing.assert_array_equal(item['velocity_ns'], [[3, 4]])
         np.testing.assert_array_equal(item['depth_m'], [2.])
+
+
+def test_rate_comparison_keeps_imu_and_uses_image_stamps():
+    from tools.natural_replay import thin_images
+    events = [(0, '/image', (SimpleNamespace(sec=2, nanosec=i*25_000_000), None))
+              for i in range(8)]
+    events.insert(2, (0, '/imu', None))
+    assert list(thin_images(events, 10.)) == [events[0], events[2], events[5]]
+    with pytest.raises(ValueError):
+        list(thin_images(events, 0))
+
+
+def test_room_support_with_shift_and_no_output():
+    from tools.natural_replay import activity_summary
+    events = []
+    for i in range(300):
+        stamp = SimpleNamespace(sec=2+i//100, nanosec=(i%100)*10_000_000)
+        m = SimpleNamespace(header=SimpleNamespace(stamp=stamp),
+                            angular_velocity=SimpleNamespace(x=float(i >= 250), y=0., z=0.),
+                            linear_acceleration=SimpleNamespace(x=0., y=0., z=9.81))
+        events.append((0, '/imu', m))
+    data = dict(image_ns=np.array([4_050_000_000, 5_050_000_000]),
+                velocity_ns=np.empty((0, 2), np.int64))
+    result = activity_summary(events, data, -50_000_000, [])
+    assert result['active_s'] == .5 and result['first_active_s'] == .5
+    assert result['active_covered_s'] == 0 and result['first_output_s'] is None
+    data['velocity_ns'] = np.array([[4_250_000_000, 4_850_000_000]])
+    result = activity_summary(events, data, -50_000_000,
+                              [(4_700_000_000, .025, False, 0)])
+    assert result['active_covered_s'] == pytest.approx(.3)
+    assert result['below_visual_gate'] == 1
