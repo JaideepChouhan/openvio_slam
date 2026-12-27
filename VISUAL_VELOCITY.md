@@ -1,7 +1,10 @@
 # Visual velocity and metric scale
 
-Sections 1–3 describe the initial implementation and development trials.
-[Section 4](#4-changing-viewing-distance) covers the current depth model.
+The observer is experimental and disabled by default. See the
+[latest replay comparison](#end-to-end-replay-results) and
+[operating limits](#reproduction-and-operating-limits). Sections 1–4
+record earlier trials. Sections 5–6 update track handling, timing and
+scale estimation.
 
 ## 1. Verify the output frame first
 
@@ -324,3 +327,167 @@ The 71 calls including the observer cost 173 ms of laptop thread CPU in
 total. Full replays of these three runs, the first board run and the
 stationary clip reproduced the original states, final covariance and
 feature decisions exactly. The other two clips had no retirement holes.
+
+## 6. Coverage, initialization and scale consistency
+
+### Which gaps should invalidate scale?
+
+Across the six moving recordings there were 11 image intervals above
+120 ms with valid endpoint tracks. The longest was about 280 ms. The
+120 ms unconditional cutoff cleared useful scale information. This
+especially hurt the sideways run, which lost early motion evidence
+four times. A separate 1.2 s interruption in the first board recording
+had no usable correspondence.
+
+The [observer](openvio_slam/estimator/visual_velocity.py) now uses the
+following checks. These limits apply to velocity estimation alone.
+
+* Up to 120 ms, require at least ten inliers. Between 120 and 300 ms,
+  require at least twenty inliers from the main tracker. Both require
+  at least 60% support and enough spatial spread. A long pair cannot
+  use the one-frame retirement fallback.
+* The IMU timeline still resets on a physical gap above 50 ms. Cumulative
+  propagation must match camera time within 1 µs. A mismatch, reversed
+  timestamp, interval above 300 ms or rejected long pair drops the fit.
+  A short missing pair still breaks the block. No missing motion is
+  synthesized or silently included in the inertial differences.
+* Keep the 0.7 s block length, the 16-record limit and the 15 s age
+  limit. In these trials a longer expiry increased coverage mainly
+  during later quiet periods. It would also allow older scale evidence
+  to influence the next movement.
+
+### Estimate magnitude and check direction separately
+
+The earlier least-squares solution was `Z = Σ(x·y) / Σ(x·x)`, where
+x measures changes in normalized visual velocity and y measures
+corresponding metric inertial changes. The estimate is sensitive to
+error in x. Even at fixed magnitudes, directional disagreement
+automatically reduces Z. A single constant multiplier cannot correct
+that effect on all recordings.
+
+The new estimate is the positive **root energy ratio**
+`Z = sqrt(Σ(y·y) / Σ(x·x))`. It treats the two magnitudes symmetrically.
+The previous solution equals this estimate times the aggregate cosine.
+The change assumes comparable relative errors. Excess accelerometer
+noise can inflate the new estimate. This is an empirical model choice,
+not an unbiased estimator for arbitrary sensor noise.
+
+Require changes above 0.03/s visually and 0.015 m/s inertially, with
+pairwise cosine above 0.75. Two retained changes can start the fit when
+aggregate cosine is at least 0.93. From three onward the existing 0.8
+threshold applies. Consecutive informative disagreements suspend output
+at two and clear the fit at three. Weak changes do not refresh old
+evidence. Cosine is computed on retained samples. The gates select
+agreeing directions and neighboring triples overlap, so the value should
+never be interpreted as an independent confidence probability.
+
+At the default duration, even ideal motion requires four completed
+blocks for the first two changes. The earliest result is about 2.8 s
+after the first usable pair. Startup at rest supplies no metric scale.
+The default MSCKF initialization and ZUPT behavior are unchanged.
+
+### Isolate the effect of scale fitting
+
+I replayed the same saved tracks and split inertial samples, changing
+only the regression formula. Both versions emitted exactly the same
+windows in every run. The table shows moving RMS speed divided by
+reference RMS speed. Values nearer 1 are better.
+
+| Run | Directional least squares | Root energy ratio |
+|---|---:|---:|
+| Forward return | 0.947 | 0.990 |
+| Sideways stops | 0.897 | 0.918 |
+| Validation | 0.929 | 0.964 |
+| Repeat | 0.820 | 0.854 |
+| Guard | 0.945 | 0.975 |
+| First board run | 0.992 | 1.020 |
+
+The new formula improved five of the six speed ratios. The first board
+run slightly overshot. The repeat still underestimated speed even after
+the change. Its direction alignment was only 0.84. Multiplying every
+velocity by a fixed gain to force that run to 1 would increase vector
+error on that run and distort the other runs.
+
+### End-to-end replay results
+
+The comparison starts from `144806a`. I reconstructed that observer from
+the saved normalized KLT tracks and timestamp-split inertial data.
+The new observer runs in the ROS node on full bag replay. Both use
+the same mount, time correction and accelerometer profile. The board
+data enters only the offline scorer. All six motion recordings were used
+during development. The clip named Validation is also development data.
+
+The [velocity scorer](tools/velocity_report.py) now reports two kinds
+of coverage. Overall coverage sums disjoint output durations divided by
+initialized time. **Motion coverage** independently segments the board
+reference into disjoint intervals at least 0.7 s long, skipping board
+gaps above 120 ms. It selects intervals with mean IMU displacement speed
+above 3 cm/s and counts only time shared with actual output windows.
+This prevents long periods at rest from dominating the motion measure.
+It measures retrospective interval coverage. A consumer receives a
+block mean only at its end.
+
+| Run | Overall coverage | Motion coverage | First output after filter initialization, s |
+|---|---:|---:|---:|
+| Forward return | 33.7% → 77.4% | 61.8% → 90.4% | 14.11 → 6.53 |
+| Sideways stops | 64.6% → 91.3% | 51.0% → 97.3% | 18.75 → 5.14 |
+| Validation | 45.4% → 79.3% | 75.4% → 94.9% | 14.39 → 4.37 |
+| Repeat | 59.4% → 72.9% | 88.3% → 94.1% | 14.47 → 10.14 |
+| Guard | 68.4% → 83.1% | 94.9% → 100.0% | 11.74 → 5.08 |
+| First board run | 31.8% → 60.5% | 54.9% → 77.1% | 11.58 → 8.69 |
+| **Mean across recordings** | **50.6% → 77.4%** | **71.0% → 92.3%** | **14.17 → 6.66** |
+
+Pooling the reference motion seconds instead of giving each recording
+equal weight gives 75.5% → 94.4%. These results include no predicted
+or backfilled windows.
+
+| Run | Matched windows | Vector RMS, cm/s | Moving RMS, cm/s | Moving speed ratio |
+|---|---:|---:|---:|---:|
+| Forward return | 24 → 55 | 0.81 → 0.68 | 0.83 → 0.90 | 0.987 → 0.990 |
+| Sideways stops | 37 → 55 | 1.41 → 1.30 | 2.41 → 2.18 | 0.922 → 0.918 |
+| Validation | 37 → 71 | 1.81 → 1.69 | 2.29 → 2.35 | 0.954 → 0.964 |
+| Repeat | 53 → 64 | 2.11 → 2.02 | 2.90 → 2.95 | 0.801 → 0.854 |
+| Guard | 75 → 88 | 1.13 → 1.12 | 1.38 → 1.46 | 0.940 → 0.975 |
+| First board run | 29 → 55 | 1.22 → 1.03 | 1.97 → 1.88 | 1.009 → 1.020 |
+
+Each version uses its own emitted windows with exact board endpoints.
+Pooled vector RMS fell from 1.52 to 1.39 cm/s over 255 and 388 matched
+windows. Moving RMS was effectively unchanged at 1.98 cm/s over 108
+and 129 moving windows. Four individual runs showed small increases
+in moving RMS. The mean absolute deviation of per-run speed ratios
+from one decreased from 6.75% to 5.32%. Improvement in overall coverage
+does not establish better accuracy on every movement.
+
+To reproduce, use the section 3 commands and the same trial configuration
+in both checkouts. Run the latest scorer on both traces. Use the original
+image timestamps for endpoint matching. A profile of the camera and IMU
+mount for another robot must come from its own calibration.
+
+### Laptop cost and deployment decision
+
+Across all seven full replays, including the stationary clip, observer
+thread timers measured 3.56 CPU seconds in 50,397 IMU integration calls
+and 6.33 seconds in 9,924 image calls. The latter included any extra
+KLT pass and publication. Together this was 9.89 CPU seconds per 441.95
+recorded seconds, equivalent to **2.24% of one laptop core** at capture
+rate. Image handling averaged 0.64 ms. The observer cost ranged from
+1.48% to 2.80% by recording. The timers exclude endpoint selection
+after feature retirement, benchmark tracing, the main filter and
+external processes. The entire offline replay loop used 159.62 process
+CPU seconds. Neither measurement predicts Raspberry Pi throughput.
+
+The retirement buffer retains at most 384 bytes of float32 point
+coordinates plus array overhead. The fit history and image buffers
+did not grow. No extra camera stream or background worker is required.
+
+The stationary recording produced no metric output. Across all seven
+runs the initialized timestamps, state histories, feature decisions
+and final covariance matched the observer-disabled baselines exactly.
+The ROS build and 189 automated tests passed, excluding the separate
+hardware protocol exercise.
+
+Keep the observer opt-in. This experiment improves available measurements
+without correcting position drift inside the main filter. The remaining
+14.6% speed shortfall on Repeat and dependence on one dominant scene
+surface warrant an independent test with multiple depths. Before any
+fusion, account for shared IMU samples and visual tracks.

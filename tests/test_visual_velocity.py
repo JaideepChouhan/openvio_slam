@@ -193,3 +193,65 @@ def test_retired_points_get_one_velocity_only_tracking_pass():
     assert node._retired_pts is None
     node._klt.track.assert_called_once()
     node._feature_mgr.process_frame.assert_not_called()
+
+
+@pytest.mark.parametrize('duration,tracks,missing,accepted', [
+    (120, 12, 0, True), (121, 19, 0, False), (200, 30, 0, True),
+    (300, 20, 0, True), (301, 30, 0, False), (200, 30, 10, False),
+    (80, 30, 10, False),
+])
+def test_long_frame_requires_full_imu_coverage_and_extra_inliers(duration, tracks, missing, accepted):
+    obs = VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3))
+    obs.observe(0, POINTS, POINTS)
+    obs.fit.append((0, 1., 1., 1.))
+    for _ in range(duration-missing):
+        obs.integrate(np.zeros(3), np.zeros(3), .001)
+    obs.observe(duration*1_000_000, POINTS[:tracks], POINTS[:tracks])
+    assert bool(obs.fit) == accepted
+    assert obs.start_ns == (0 if accepted else duration*1_000_000)
+
+
+def test_two_changes_must_agree_then_conflicting_motion_invalidates_scale():
+    from openvio_slam.estimator.visual_velocity import _Block
+    obs = VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3))
+    a = np.array([1., 0., 0.])
+    zero = np.zeros(3)
+
+    def change(k, force):
+        obs.blocks.clear()
+        block = _Block(1., a, zero, force, force)
+        obs.blocks.extend([_Block(1., zero, zero, zero, zero)]*2+[block])
+        return obs._estimate((k-1)*10**9, k*10**9, block)
+
+    assert change(1, 2*a) is None
+    assert change(2, 2*a).depth_m == pytest.approx(2.)
+    assert change(3, -2*a) is not None
+    assert change(4, -2*a) is None
+    assert change(5, -2*a) is None
+    assert not obs.fit
+    tilted = np.array([.85, np.sqrt(1-.85**2), 0.])
+    assert change(6, tilted) is None
+    assert change(7, tilted) is None
+    # Only the magnitude ratio is one. The directional projection is .85.
+    assert change(8, tilted).depth_m == pytest.approx(1.)
+    assert change(25, zero) is None
+    assert not obs.fit
+
+
+def test_motion_coverage_intersects_independent_moving_time_only():
+    from tools.velocity_report import motion_support
+    t = np.arange(22)*100_000_000
+    position = np.zeros((22, 3))
+    position[7:, 0] = .1
+    windows = np.array([[0, 2], [4, 9], [10, 20]])*100_000_000
+    result = motion_support(t, windows, t, position)
+    assert result['reference_motion_s'] == pytest.approx(.7)
+    assert result['motion_coverage'] == pytest.approx(5/7)
+    assert motion_support(t, windows[:0], t, position)['motion_coverage'] == 0
+    assert motion_support(t, windows, t, position*0)['motion_coverage'] is None
+    # A missing board observation splits the first interval. A short
+    # reference ending at .7 s cannot form another complete window.
+    sparse = [0, 1, 2, 3, 5, 6, 7]
+    result = motion_support(t, windows, t[sparse], position[sparse])
+    assert result['reference_motion_s'] == 0
+    assert result['motion_coverage'] is None

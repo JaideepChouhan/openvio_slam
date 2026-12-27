@@ -1,7 +1,7 @@
 """Causal mean IMU velocity from existing rectified tracks and specific force.
 
-Experimental independent observer. Assumes a dominant approximately constant
-depth over the fit interval. Never use as an independent MSCKF observation.
+Experimental independent observer. Assumes a dominant locally front-facing
+surface over the fit interval. Never use as an independent MSCKF observation.
 """
 from collections import deque
 from dataclasses import dataclass
@@ -10,9 +10,9 @@ import cv2
 import numpy as np
 
 
-def translation(previous, current, rotation):
+def translation(previous, current, rotation, *, min_tracks=10):
     """Return camera displacement / depth in the previous camera frame."""
-    if len(previous) < 10:
+    if len(previous) < min_tracks:
         return None
     q = current @ rotation[:, :2].T + rotation[:, 2]
     if np.any(q[:, 2] <= 0.1) or not np.isfinite(q).all() or not np.isfinite(previous).all():
@@ -36,7 +36,7 @@ def translation(previous, current, rotation):
         return None
     residual = np.linalg.norm(diff - d[:2] + q*d[2], axis=1)
     good = residual < min(.008, max(.0015, 2.5*np.median(residual)))
-    if good.sum() < max(10, .6*len(q)):
+    if good.sum() < max(min_tracks, .6*len(q)):
         return None
     return solve(q[good], diff[good])
 
@@ -62,6 +62,9 @@ class _Block:
 class VisualVelocity:
     """Accumulate disjoint blocks. All times are IMU times."""
 
+    PAIR_NS = 120_000_000
+    MAX_PAIR_NS = 300_000_000
+
     def __init__(self, R_IC, p_IC, gyro_bias, *, block_s=.7, calibration=None):
         if not .25 <= block_s <= 2.:
             raise ValueError("Expected block duration between 0.25 and 2 s")
@@ -77,6 +80,7 @@ class VisualVelocity:
         self.blocks = deque(maxlen=3)
         self.fit = deque(maxlen=16)
         self.omega = self.force = None
+        self.conflicts = 0
         self._begin(None)
 
     def _begin(self, ns):
@@ -106,12 +110,18 @@ class VisualVelocity:
         last, self.last_ns = self.last_ns, ns
         old, self.last_R = self.last_R, self.R
         d = None
-        if last is not None and 0 < ns-last <= 120_000_000:
-            if abs(self.elapsed - (ns-self.start_ns)*1e-9) < 1e-6:
-                d = translation(previous, current, (old @ self.ic).T @ self.R @ self.ic)
+        # IMU timeline restarts on physical gaps. Additionally require the
+        # integrated interval to end exactly at this image, including splits.
+        covered = (last is not None and 0 < ns-last <= self.MAX_PAIR_NS
+                   and abs(self.elapsed-(ns-self.start_ns)*1e-9) < 1e-6)
+        if covered:
+            # Slower frame pairs must have stronger visual support.
+            d = translation(previous, current, (old @ self.ic).T @ self.R @ self.ic,
+                            min_tracks=20 if ns-last > self.PAIR_NS else 10)
         if d is None:
-            if last is None or ns <= last or ns-last > 120_000_000:
+            if not covered or ns-last > self.PAIR_NS:
                 self.fit.clear()
+                self.conflicts = 0
                 self.relative_depth = 1.
             self.blocks.clear()
             self._begin(ns)
@@ -123,6 +133,7 @@ class VisualVelocity:
         self.relative_depth *= 1.-d[2]
         # Avoid integrating expansion errors indefinitely across scene changes.
         if not .2 <= self.relative_depth <= 5.:
+            self.conflicts = 0
             self.relative_depth = 1.
             self.blocks.clear()
             self.fit.clear()
@@ -148,18 +159,29 @@ class VisualVelocity:
             ratio = (b.dt+c.dt)/(a.dt+b.dt)
             x = c.flow - b.flow - ratio*(b.flow-a.flow)
             y = change(b, c) - ratio*change(a, b)
-            if x @ x > .06**2:
-                self.fit.append((ns, x @ x, x @ y, y @ y))
+            xx, xy, yy = x @ x, x @ y, y @ y
+            # Require excitation in both instruments. A lone noisy image
+            # expansion cannot start the metric fit.
+            if xx > .03**2 and yy > .015**2:
+                if xy > .75*np.sqrt(xx*yy):
+                    self.fit.append((ns, xx, xy, yy))
+                    self.conflicts = 0
+                else:
+                    self.conflicts += 1
+                    if self.conflicts >= 3:
+                        self.fit.clear()
         while self.fit and ns-self.fit[0][0] > 15_000_000_000:
             self.fit.popleft()
-        if len(self.fit) < 3:
+        if len(self.fit) < 2 or self.conflicts >= 2:
             return None
         xx, xy, yy = (sum(row[i] for row in self.fit) for i in (1, 2, 3))
-        depth = xy/xx
+        # Symmetric magnitude ratio (reduced major axis). Ordinary y-on-x
+        # regression attenuates the scale when flow itself is noisy.
+        depth = np.sqrt(yy/xx)
         current_depth = depth*self.relative_depth
-        if not .1 < current_depth < 10 or yy <= 0:
+        if not .1 < current_depth < 10:
             return None
         coherence = xy/np.sqrt(xx*yy)
-        if coherence < .8:
+        if coherence < (.93 if len(self.fit) == 2 else .8):
             return None
         return Sample(start, ns, self.R.T @ (depth*block.flow-block.lever), current_depth, coherence)

@@ -15,24 +15,59 @@ else:
     from estimate_time_offset import bag_messages
 
 
+def motion_support(time, windows, stamps, position):
+    """Fraction of independently selected moving time with velocity output.
+
+    Choose disjoint board intervals without looking at the observer. Reject
+    long reference holes. Count only the actual intersection in nanoseconds.
+    """
+    i = np.searchsorted(stamps, time[0])
+    moving = covered = 0
+    cursor = 0
+    while i < len(stamps):
+        j = np.searchsorted(stamps, stamps[i]+700_000_000)
+        if j == len(stamps) or stamps[j] > time[-1]:
+            break
+        gaps = np.flatnonzero(np.diff(stamps[i:j+1]) > 120_000_000)
+        if gaps.size:
+            i += int(gaps[0])+1
+            continue
+        start, end = stamps[i], stamps[j]
+        if np.linalg.norm(position[j]-position[i]) > .03*(end-start)*1e-9:
+            moving += end-start
+            while cursor < len(windows) and windows[cursor, 1] <= start:
+                cursor += 1
+            for left, right in windows[cursor:]:
+                if left >= end:
+                    break
+                covered += min(end, right)-max(start, left)
+        i = j
+    return dict(reference_motion_s=float(moving*1e-9),
+                motion_coverage=float(covered/moving) if moving else None)
+
+
 def score(trace, stamps, wc, board, ic, arm):
     """Align by original camera timestamp. Never rescale or extrapolate."""
     windows = trace['velocity_ns']
     time, states = trace['image_ns'], trace['states']
     if (len(time) < 2 or np.any(np.diff(time) <= 0) or np.any(np.diff(stamps) <= 0)
+            or np.any(windows[:, 0] < time[0]) or np.any(windows[:, 1] > time[-1])
             or np.any(windows[:, 0] >= windows[:, 1])
             or np.any(windows[1:, 0] < windows[:-1, 1])):
         raise ValueError('Need ordered timestamps and disjoint velocity windows')
     keep = np.isin(windows, stamps).all(axis=1) & np.isin(windows, time).all(axis=1)
     result = dict(emitted=len(windows), matched=int(keep.sum()),
                   coverage=float(np.sum(windows[:, 1]-windows[:, 0])/(time[-1]-time[0])))
+    wi = wc*ic.inv()
+    position = -wc.apply(board) - wi.apply(arm)
+    result.update(motion_support(time, windows, stamps, position))
+    if len(windows):
+        result['first_s'] = float((windows[0, 1]-time[0])*1e-9)
     if not keep.any():
         return result
     pairs = windows[keep]
     dt = (pairs[:, 1]-pairs[:, 0])[:, None]*1e-9
     lo, hi = np.searchsorted(stamps, pairs).T
-    wi = wc*ic.inv()
-    position = -wc.apply(board) - wi.apply(arm)
     reference = wi[hi].inv().apply((position[hi]-position[lo])/dt)
 
     lo, hi = np.searchsorted(time, pairs).T
@@ -41,7 +76,7 @@ def score(trace, stamps, wc, board, ic, arm):
     gi = Rotation.from_quat(states[hi][:, [7, 8, 9, 6]])
     baseline = gi.inv().apply((integral[hi]-integral[lo])/dt)
     moving = np.linalg.norm(reference, axis=1) > .03
-    result.update(moving=int(moving.sum()), first_s=float((windows[0, 1]-time[0])*1e-9),
+    result.update(moving=int(moving.sum()),
                   depth_quartiles_m=np.percentile(trace['depth_m'][keep], [25, 50, 75]).tolist())
     for name, prediction in [('msckf', baseline), ('observer', trace['visual_mps'][keep])]:
         error = np.sum((prediction-reference)**2, axis=1)

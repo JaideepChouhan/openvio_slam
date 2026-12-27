@@ -551,7 +551,7 @@ class OpenVIOSLAMNode(Node):
         retired, self._retired_pts = self._retired_pts, None
         source = self._feature_mgr.current_pts
         if (not len(valid) and retired is not None and self._prev_img is not None
-                and 0 < ns-self._velocity_observer.last_ns <= 120_000_000):
+                and 0 < ns-self._velocity_observer.last_ns <= VisualVelocity.PAIR_NS):
             source = retired
             pts, valid = self._klt.track(self._prev_img, gray, source)
         if valid.any():
