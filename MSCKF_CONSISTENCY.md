@@ -267,3 +267,44 @@ preserves legacy behavior for a missing mount or a file explicitly marked
 used to infer calibration status. User-supplied transforms without that
 marker use the configured confidence. Keep a mismatched profile out of
 deployment. No experimental rig parameters were installed.
+
+### Verification and Raspberry Pi budget
+
+The full validation MCAP replay matched the cached replay exactly in all
+1,694 state vectors for both the directional update and the no-visual
+control. With the zero-frame placeholder, a full guard replay reproduced
+the original state vectors, decisions, timestamps and final covariance
+exactly. The limiter ran on zero batches in that control.
+
+The laptop benchmark captured the 38 passing validation gain inputs.
+Eighteen required attenuation. With one BLAS thread, two warmup passes
+and 120 timed passes of the helper over all 38 inputs, median process CPU
+time was **3.22 ms per 72 s recording** (quartiles 2.98 and 3.64 ms).
+That is 85 μs per passing batch, or 1.9 μs per initialized frame averaged
+over this recording. The eigendecomposition is always at most 6×6.
+The rank-one update uses the existing state-by-measurement cross block.
+There is no extra solve in the full innovation space or work on IMU callbacks.
+
+This isolates the helper cost. Changing corrections can also change which
+features survive on later frames. The full validation replay consumed
+23.46 CPU seconds before and 21.75 after, excluding loading. Thermal
+throttling and concurrent processes varied, so this is not a speedup
+claim or a Pi measurement. The phone feed was stopped during the study.
+The isolated suite passed 136 Python tests and the phone scheduler check.
+The hardware protocol test was excluded because the IMU driver held USB.
+
+The new tests cover a coherent outlier among 100 rows, rank deficiency,
+an independent whitened SVD calculation, covariance with a modified gain,
+a null correction, configuration errors and the placeholder fallback.
+
+### Cross-check with the measured arm and a different time correction
+
+One additional full replay kept the first rotation, the ruler translation
+and the repeat-derived −45.7649 ms offset fixed on both sides. Across
+1,637 matched board poses, rotation RMS fell from 18.10° to **3.08°**
+and P95 from 31.96° to 6.52°. Position RMS increased from **14.82 to
+18.26 cm**. Nineteen of 40 proposed batches were limited and 985 tracks
+were fused. This comparison uses the same validation motion with different
+parameters. It does not qualify the measured-arm profile for deployment.
+The next acceptance test should keep both angle and metric position as
+criteria on unseen motion. Keep the current rig file unchanged.
