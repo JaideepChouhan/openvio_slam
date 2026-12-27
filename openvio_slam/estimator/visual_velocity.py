@@ -73,6 +73,7 @@ class VisualVelocity:
         self.R = np.eye(3)
         self.last_R = self.R
         self.last_ns = None
+        self.relative_depth = 1.
         self.blocks = deque(maxlen=3)
         self.fit = deque(maxlen=16)
         self.omega = self.force = None
@@ -111,10 +112,22 @@ class VisualVelocity:
         if d is None:
             if last is None or ns <= last or ns-last > 120_000_000:
                 self.fit.clear()
+                self.relative_depth = 1.
             self.blocks.clear()
             self._begin(ns)
             return None
-        self.disp += old @ self.ic @ d
+        # d is normalized by the current scene depth Z_k. Keep every
+        # displacement in units of a common unknown Z_0. For a dominant
+        # front-facing surface, Z_(k+1) / Z_k is approximately 1 - d_z.
+        self.disp += old @ self.ic @ d * self.relative_depth
+        self.relative_depth *= 1.-d[2]
+        # Avoid integrating expansion errors indefinitely across scene changes.
+        if not .2 <= self.relative_depth <= 5.:
+            self.relative_depth = 1.
+            self.blocks.clear()
+            self.fit.clear()
+            self._begin(ns)
+            return None
         if ns-self.start_ns < self.block_ns:
             return None
         start, dt = self.start_ns, self.elapsed
@@ -143,9 +156,10 @@ class VisualVelocity:
             return None
         xx, xy, yy = (sum(row[i] for row in self.fit) for i in (1, 2, 3))
         depth = xy/xx
-        if not .1 < depth < 10 or yy <= 0:
+        current_depth = depth*self.relative_depth
+        if not .1 < current_depth < 10 or yy <= 0:
             return None
         coherence = xy/np.sqrt(xx*yy)
         if coherence < .8:
             return None
-        return Sample(start, ns, self.R.T @ (depth*block.flow-block.lever), depth, coherence)
+        return Sample(start, ns, self.R.T @ (depth*block.flow-block.lever), current_depth, coherence)

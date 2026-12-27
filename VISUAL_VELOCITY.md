@@ -1,5 +1,8 @@
 # Visual velocity and metric scale
 
+Sections 1–3 describe the initial implementation and development trials.
+[Section 4](#4-changing-viewing-distance) covers the current depth model.
+
 ## 1. Verify the output frame first
 
 The estimator stores position and velocity in the world frame. Its
@@ -226,5 +229,66 @@ initialize scale. A depth change, moving foreground, drift in gyro bias
 or weak excitation can invalidate it. Even high coherence can occur with
 systematic errors. The MSCKF already consumes these tracks and IMU samples.
 Feeding this velocity back as an independent measurement would count
-evidence twice. Next, test the fixed settings on a new run that changes
-viewing distance, tracking scale recovery and time without output.
+evidence twice.
+
+## 4. Changing viewing distance
+
+The new forward and return test recorded 55 s with 5,480 IMU messages and
+1,359 images. All 1,359 showed the board. The board center's camera Z
+coordinate started near 57 cm and reached roughly 31 cm. The test used
+hand motion. Scoring used measured board poses instead of assuming the
+requested travel distance. Replay had zero resets.
+
+**What broke.** Commit `197d928` converted every normalized displacement
+using a common effective depth. A point moving toward the camera expands
+more in the image for the same metric displacement as the distance shrinks.
+The old fit stayed around 54 cm even during a close pass. Every emitted
+estimate had coherence above 0.94, yet RMS speed was 22% too high.
+
+**Correction.** Denote depth at the start of frame pair k by Z_k and the
+forward component of normalized camera displacement by d_z. For a static
+front-facing plane with small inter-frame rotations,
+`Z_(k+1) ≈ Z_k (1 − d_z)`. Maintain a scalar ratio `r_k = Z_k / Z_0`
+starting at one. Accumulate `r_k d_k` in the inertial frame before
+advancing the ratio. The inertial fit now estimates Z_0 in metres.
+Report current effective depth as `r_end Z_0`. This avoids mixing
+displacements normalized at different distances. The lever correction
+remains in metres. The fitted depth is never taken from the board.
+
+A missing pair drops the partial block and breaks the differencing chain.
+For a short hole the observer holds its relative depth, so motion in that
+hole is unobserved. A time gap above 120 ms or a ratio outside 0.2–5
+discards the scale fit and starts a fresh reference. This model can still
+fail when turning toward a different surface or tracking mixed depths.
+
+| Same forward-run windows | MSCKF | First observer | Depth correction |
+|---|---:|---:|---:|
+| Velocity RMS error, cm/s | 7.52 | 2.58 | **0.81** |
+| Moving RMS error, cm/s | 8.21 | 2.82 | **0.83** |
+| Moving speed ratio | 0.403 | 1.223 | **0.987** |
+| Moving alignment | 0.427 | 0.981 | **0.996** |
+
+Both observers emitted the same 24 windows, 20 moving. Initial delay
+was 14.1 s and coverage was only **33.7%** of initialized time. The first
+pass had no output. The earlier observer was evaluated on unseen data.
+The correction was developed using this run, so the corrected result
+needs another independent test. Full replay reproduced the original
+state history, feature decisions and final covariance exactly.
+
+Replaying the saved tracks and split IMU samples from the five earlier
+board runs gave these cross-checks. Validation lost one matched window
+and the first run gained two. Each column uses its own available windows.
+
+| Run | Corrected matched | RMS error before → after, cm/s | Corrected speed ratio |
+|---|---:|---:|---:|
+| Sideways stops | 37 | 1.41 → 1.41 | 0.92 |
+| Validation | 37 | 1.83 → 1.81 | 0.95 |
+| Repeat | 53 | 2.12 → 2.11 | 0.80 |
+| Guard | 75 | 1.19 → 1.13 | 0.94 |
+| First board run | 29 | 1.26 → 1.22 | 1.01 |
+
+The correction adds one scalar to persistent storage. In the forward
+replay the whole observer took 0.471 CPU seconds in IMU integration and
+0.776 in image handling over 54.95 s, about **2.27% of one laptop core**.
+The speed ratio on the repeat and the gaps in coverage still preclude
+using this as continuous odometry. No online filter feedback was enabled.

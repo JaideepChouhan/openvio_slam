@@ -135,3 +135,34 @@ def test_rotation_about_imu_removes_camera_lever_velocity():
     for sample in out:
         assert sample.depth_m == pytest.approx(1.)
         np.testing.assert_allclose(sample.body_mps, 0., atol=1e-10)
+
+
+def test_depth_change_uses_common_units_over_a_forward_return_cycle():
+    obs = VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3))
+    # Supply the force at the first image, just as the IMU timeline does.
+    obs.integrate(np.zeros(3), np.array([0., 0., 9.81]), .01)
+    obs.observe(0, POINTS, POINTS)
+    initial = depth = .65
+    previous_a = 0.
+    dt = .04
+    v = -.5*dt*.5/np.tan(.16/2)
+    depths = {0: initial}
+    count = 0
+    for i in range(1, 201):
+        a = .5*np.sin(.16*i)
+        mid = .5*(previous_a+a)
+        dz = (v+.5*mid*dt)*dt
+        v += mid*dt
+        previous_a = a
+        ns = i*40_000_000
+        depths[ns] = depth-dz
+        obs.integrate(np.zeros(3), np.array([0., 0., 9.81+a]), dt)
+        # Static points on a plane, observed from two successive depths.
+        sample = obs.observe(ns, POINTS*initial/depth, POINTS*initial/depths[ns])
+        depth = depths[ns]
+        if sample:
+            count += 1
+            expected = (depths[sample.start_ns]-depth)/((ns-sample.start_ns)*1e-9)
+            assert sample.depth_m == pytest.approx(depth)
+            np.testing.assert_allclose(sample.body_mps, [0., 0., expected], atol=1e-10)
+    assert count >= 4
