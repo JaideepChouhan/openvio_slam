@@ -176,3 +176,28 @@ Raw serial captures remain local. Offline verification on the committed
 project plus these tools passed 227 Python tests, including five new
 diagnostics tests, and the phone scheduler check. The direct hardware
 protocol script was excluded.
+
+## Compare wiring changes without losing the last fault
+
+For each hand movement, keep the same continuous serial session and
+select a receipt-time window with `--start` and `--end`. These are seconds
+from the first valid sample, including the start and excluding the end.
+Count AA 56 events independently from the AA 55 data. On the original
+recording, `--start 128 --end 175` contains **ten fault records but only
+nine long intervals**. The final fault has no following data sample.
+Counting gaps alone would miss it. The selected window ends 0.447 s
+after the last sample. The separate 43.4 s silence measurement above
+extends to the actual end of observation.
+
+Use `window_faults` for all faults and `window_failed_retries` for the
+subset that triggered full recovery. Check the whole-file totals too.
+`entry_dt_ms` covers the interval crossing into a window. `uncovered_end_s`
+measures how far the last receipt falls short of a requested finite end.
+It can include unrecorded time. Check the capture duration before
+interpreting this as an outage.
+
+Compare movement intensity on the received samples. The original window
+had 3,050 of 3,563 samples above 10°/s and 137.08°/s at the 95th percentile
+of angular speed. These are descriptive values, not targets for the
+operator. Never infer the missing motion from a gap. This offline report
+adds no work to the live estimator.

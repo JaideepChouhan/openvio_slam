@@ -69,6 +69,31 @@ def intervals(ticks):
     return np.diff(ticks.astype(np.int64)) % (1 << 32)
 
 
+def window_stats(s, events, start, end):
+    """Select by receipt time. Count firmware faults even after the last sample."""
+    if not len(s) or not 0 <= start < end:
+        raise ValueError("Need samples and a nonempty time window")
+    origin = s[0, 0]
+    begin = origin + start * 1e9
+    stop = origin + end * 1e9
+    i, j = np.searchsorted(s[:, 0], [begin, stop])
+    window = s[i:j]
+    faults = [row for row in events if begin <= row[0] < stop]
+    stats = dict(window_faults=len(faults), window_failed_retries=sum(
+        row[3] != 0 for row in faults))
+    if np.isfinite(stop):
+        # Do not mistake a silent end of a requested interval for healthy delivery.
+        # This may also include time outside the recording.
+        stats['uncovered_end_s'] = (stop - (window[-1, 0] if len(window) else begin)) / 1e9
+    if len(window) and i:
+        stats['entry_dt_ms'] = int(intervals(s[i-1:i+1, 1])[0])
+    if len(window) >= 2:
+        stats.update(summarize(window))
+    else:
+        stats['samples'] = len(window)
+    return window, stats
+
+
 def summarize(s):
     """Gyro units are degrees/s, acceleration is firmware m/s² except where labelled."""
     if len(s) < 2 or not np.isfinite(s[:, :8]).all():
@@ -78,6 +103,7 @@ def summarize(s):
     g = np.rad2deg(s[:, 2:5])
     a = s[:, 5:8]
     norm = np.linalg.norm
+    speed = norm(g, axis=1)
     summary = dict(
         samples=len(s), arrival_span_s=(s[-1, 0]-s[0, 0])*1e-9,
         dt_ms_max=int(dt.max()), zero_dt=int(sum(dt == 0)),
@@ -86,14 +112,16 @@ def summarize(s):
         receipt_over_15ms=int(sum(arrivals > 15)),
         repeated_six_axis=int(np.all(np.diff(s[:, 2:8], axis=0) == 0, axis=1).sum()),
         gyro_mean=g.mean(0), gyro_sd=g.std(0, ddof=1),
-        gyro_peak_xyz=abs(g).max(0), gyro_norm_max=norm(g, axis=1).max(),
+        gyro_peak_xyz=abs(g).max(0), gyro_norm_max=speed.max(),
+        gyro_norm_p95=np.percentile(speed, 95),
+        samples_above_10dps=int((speed > 10).sum()),
         accel_mean=a.mean(0), accel_sd=a.std(0, ddof=1),
         accel_peak_xyz_g=abs(a).max(0)/9.80665,
         accel_norm_min_max_g=np.percentile(norm(a, axis=1)/9.80665, [0, 100]),
         near_rail=int(np.any(np.c_[abs(g)/2000, abs(a)/(8*9.80665)] >= .98, axis=1).sum()),
     )
     if np.all((dt > 0) & (dt <= 15)):
-        summary.update(hz=1000/dt.mean(), gyro_path_deg=dt @ norm(g[1:], axis=1)/1000)
+        summary.update(hz=1000/dt.mean(), gyro_path_deg=dt @ speed[1:]/1000)
     return summary
 
 
@@ -161,9 +189,7 @@ def main():
             print("Whole file fault", event)
     if not len(s):
         p.error("No complete sample")
-    t = (s[:, 0] - s[0, 0])*1e-9
-    window = s[(t >= args.start) & (t < args.end)]
-    report = summarize(window)
+    window, report = window_stats(s, events, args.start, args.end)
     if args.hold or args.tilt:
         import yaml
         config = yaml.safe_load((args.hold or args.tilt).read_text())

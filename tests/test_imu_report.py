@@ -83,3 +83,32 @@ def test_fault_and_unfinished_recovery_are_separate_from_valid_data():
     recovered, failed = fault_context(s, faults)
     assert recovered['gap_ms'] == 286 and recovered['registers'] == '70 01 00 00'
     assert failed['gap_ms'] is None
+
+
+def test_window_retains_fault_after_last_sample_and_reports_missing_tail():
+    from tools.imu_report import window_stats
+
+    s = fixture()
+    events = [(10_010_000_000, 10_010, 6, 5, 255, 255, 255, 255)]
+    _, stats = window_stats(s, events, 8, 12)
+    assert stats['window_faults'] == stats['window_failed_retries'] == 1
+    assert stats['uncovered_end_s'] == 2
+    assert stats['samples'] == 201 and stats['dt_ms_max'] == 10
+    _, silent = window_stats(s, events, 10.005, 12)
+    assert silent['window_faults'] == 1 and silent['samples'] == 0
+    assert silent['uncovered_end_s'] == pytest.approx(1.995)
+
+
+def test_window_shows_interval_crossing_boundary_and_excludes_end():
+    from tools.imu_report import window_stats
+
+    s = fixture()
+    s[500:, 1] += 500
+    s[500:, 0] += 500e6
+    s[501, 2] = np.deg2rad(100.)
+    events = [(5_020_000_000, 5020, 5, 0, 112, 1, 24, 16)]
+    _, stats = window_stats(s, events, 5.02, 6)
+    assert stats['window_faults'] == 1 and stats['window_failed_retries'] == 0
+    assert stats['entry_dt_ms'] == 510
+    assert stats['samples_above_10dps'] == 1 and stats['samples'] == 50
+    assert window_stats(s, events, 0, 5.02)[1]['window_faults'] == 0
