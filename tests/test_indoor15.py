@@ -81,6 +81,7 @@ def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
     assert cfg['frontend']['max_active'] == 80
     assert node._map_limits.min_views == 4
     assert node._pacer.period_ns == round(1e9/15)
+    assert node._imu_phase is True
     node.get_parameter.return_value.value += '.missing'
     with pytest.raises(FileNotFoundError):
         Node._load_config(node)
@@ -105,3 +106,43 @@ def test_live_trace_undoes_offset_and_excludes_recording_edges():
     assert report['camera_without_pose'] == report['camera_inside_largest_pose_gap'] == 1
     with pytest.raises(ValueError):
         summarize(stamps, 12)
+
+
+def test_imu_clock_sets_phase_despite_missing_startup_frames():
+    ns = [round(i*1e9/25) for i in range(250)]
+    def selected(start):
+        p = FramePacer(15)
+        p.anchor(10_000_000)
+        p.anchor(30_000_000)  # later packets cannot rephase the clock
+        return [t for t in ns[start:] if p.accept(stamp(t)) and t >= 2_000_000_000]
+    assert selected(0) == selected(4) == selected(7)
+    assert len(selected(0)) == 120
+
+
+def test_native_phone_cadence_and_pacing_after_silence():
+    p = FramePacer(15)
+    p.anchor(0)
+    # Camera delivers 25 Hz, browser publishes 3 out of every 5.
+    for i in range(60):
+        for ms in (0, 40, 120):
+            assert p.accept(stamp((i*200 + ms)*10**6))
+    assert p.accept(stamp(22_000_000_000))
+    assert not p.accept(stamp(22_000_000_000))
+    assert not p.accept(stamp(21_990_000_000))
+    assert not p.accept(stamp(22_001_000_000))
+    assert sum(p.accept(stamp(22_000_000_000 + round(i*1e9/30)))
+               for i in range(1, 301)) <= 151
+
+
+def test_sparse_map_skip_accounts_for_reprojection_tolerance():
+    limits = MapLimits(.35, 1.5, 2., 3., 4)
+    camera = SimpleNamespace(fx=500., fy=520.)
+    def window(length):
+        return [SimpleNamespace(p_GC=np.array([x, 0., 0.]))
+                for x in np.linspace(0., length, 5)]
+    assert not limits.has_baseline(window(.004), camera)
+    # Ten mm could pass after accounting for measurement errors.
+    assert limits.has_baseline(window(.010), camera)
+    assert limits.has_baseline(window(.04), camera)
+    loose = MapLimits(.35, 1.5, .5, 3., 4)
+    assert loose.has_baseline(window(0.), camera)

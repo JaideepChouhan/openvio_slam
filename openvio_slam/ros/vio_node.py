@@ -111,7 +111,9 @@ class OpenVIOSLAMNode(Node):
         self._tf_broadcaster = TransformBroadcaster(self)
 
         # Image worker with blocking queue (no busy‑wait)
-        self._img_queue = FrameQueue(capacity=6, burst_budget_s=.18)
+        period = self._pacer.period_ns * 1e-9 if self._pacer else None
+        self._img_queue = FrameQueue(capacity=6, burst_budget_s=.18, period_s=period)
+        self._map_busy = self._map_static = 0
         self._img_worker = threading.Thread(target=self._image_worker, daemon=True)
 
         # Timers
@@ -196,6 +198,10 @@ class OpenVIOSLAMNode(Node):
         ma = slam_cfg.get('map', {})
 
         self._map_trace = None  # Optional offline benchmark callback
+        phase = fe.get('phase_reference', 'first_image')
+        if phase not in ('imu', 'first_image') or (phase == 'imu' and 'camera_hz' not in fe):
+            raise ValueError("Use phase_reference first_image or imu with camera_hz")
+        self._imu_phase = phase == 'imu'
         self._pacer = FramePacer(fe['camera_hz']) if 'camera_hz' in fe else None
         self._map_limits = MapLimits(**ma['admission']) if 'admission' in ma else None
         if self._map_limits and self._map_limits.min_views > es.get('window_size', 12):
@@ -370,6 +376,9 @@ class OpenVIOSLAMNode(Node):
 
         ns = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
         if self._timeline.add(ns, gyro, accel):
+            if self._last_imu_t is None and self._pacer is not None and self._imu_phase:
+                # Raw host-clock grid. Apply camera calibration only at integration.
+                self._pacer.anchor(ns)
             if self._last_imu_t is not None:
                 self._imu_dt_window.append((ns - self._last_imu_t) * 1e-9)
                 if len(self._imu_dt_window) > 100:
@@ -551,7 +560,12 @@ class OpenVIOSLAMNode(Node):
 
         # ─ 3. Triangulation outside lock (read‑only, uses copy) ─────────
         if marginalized:
-            self._triangulate_and_store(marginalized, cam_window)
+            if self._map_limits and self._img_queue.busy():
+                self._map_busy += 1
+            elif self._map_limits and not self._map_limits.has_baseline(cam_window, self._camera_model):
+                self._map_static += 1
+            else:
+                self._triangulate_and_store(marginalized, cam_window)
 
         # ─ 4. Publish odometry ──────────────────────────────────────────
         self._publish_odometry(stamp)
@@ -907,6 +921,7 @@ class OpenVIOSLAMNode(Node):
 
         avg_ms = 1000 * np.mean(tuple(self._frame_times))
         dropped, waits = self._img_queue.stats()
+        overflow, expired, retained = self._img_queue.counts()
         wait_ms = 1000 * np.percentile(waits, 95) if waits else 0.
         n_feats = self._feature_mgr.n_active if self._feature_mgr else 0
         p = self._msckf.state.p_GI if self._initialized else np.zeros(3)
@@ -923,6 +938,8 @@ class OpenVIOSLAMNode(Node):
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
             f"Sync lag: {self._timeline.lag_ns / 1e6:.1f}ms | Sync rejects: {dict(self._timeline.rejected)} | "
             f"Drop: {dropped} | Queue P95: {wait_ms:.2f}ms | "
+            f"Overflow: {overflow} Expired: {expired} Late kept: {retained} | "
+            f"Map skipped busy/baseline: {self._map_busy}/{self._map_static} | "
             f"IMU: {self._n_imu} ({imu_hz:.0f}Hz) | "
             f"ZUPT(state={self._zupt.state},"
             f"flow={self._last_visual_flow_px:.1f}px,"

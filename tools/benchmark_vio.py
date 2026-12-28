@@ -72,7 +72,7 @@ def batch_stats(tracks, covariance, variance):
 
 
 def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, trace_zupt=False,
-           trace_map=False):
+           trace_map=False, live_stamps=None):
     if trace_zupt:
         from tools.zupt_report import StopTrace
         stop_trace = StopTrace(node)
@@ -137,6 +137,13 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
             raise ValueError("Replay and ROS time corrections disagree")
     pacer = getattr(node, '_pacer', None)
     active, retained = [], []
+    masked = 0
+    if live_stamps is not None:
+        if (live_stamps.ndim != 1 or len(live_stamps) < 2 or
+                live_stamps.dtype.kind != 'i' or np.any(np.diff(live_stamps) <= 0)):
+            raise ValueError("Expected ordered int64 camera stamps from live_trace")
+        allowed = set(live_stamps)
+        matched = 0
     if trace_map:
         if node._map_limits is None:
             raise ValueError("--trace-map requires map.admission in the profile")
@@ -166,6 +173,13 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
             if pacer is not None and not pacer.accept(stamp):
                 continue
             original_ns = stamp.sec * 10**9 + stamp.nanosec
+            # Queue losses occur after source pacing. Leave the IMU stream
+            # and the time outside the recorded pose interval untouched.
+            if live_stamps is not None and live_stamps[0] <= original_ns <= live_stamps[-1]:
+                if original_ns not in allowed:
+                    masked += 1
+                    continue
+                matched += 1
             if timeline is not None:
                 ns = original_ns + camera_shift_ns
                 if hasattr(node, "_camera_offset_ns"):
@@ -196,6 +210,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
                 image_ns.append(original_ns)
                 states.append(np.concatenate((s.p_GI, s.v_GI, s.q_GI, s.b_g, s.b_a)))
         times[topic].append(1000 * (time.perf_counter() - tick))
+    if live_stamps is not None and not matched:
+        raise ValueError("No matching live pose stamps for this replay")
     seconds = time.process_time() - cpu
     elapsed = time.perf_counter() - start
     if timeline is not None:
@@ -232,7 +248,7 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
     collect_stats(msckf)
     print(json.dumps(dict(blas=os.environ["OPENBLAS_NUM_THREADS"], cv=cv2.getNumThreads(),
                           active_peak=max(active), map_peak=max(retained),
-                          paced_out=pacer.skipped if pacer else 0,
+                          paced_out=pacer.skipped if pacer else 0, masked=masked,
                           input_s=(events[-1][0]-events[0][0])*1e-9, wall_s=elapsed,
                           cpu_s=seconds, samples=len(states), candidates=len(decisions),
                           accepted=int(data["decisions"][:, 1].sum()),
@@ -264,6 +280,8 @@ def main():
     parser.add_argument("--cv", type=int, default=1)
     parser.add_argument("--portrait-v7", action="store_true",
                         help="Test old portrait canvas intrinsics on confirmed v7 bags only")
+    parser.add_argument("--live-mask", type=Path,
+                        help="Keep only images with a pose inside this live_trace span")
     parser.add_argument("--trace-map", action="store_true",
                         help="Save bounded sparse map observations for indoor_report.py")
     parser.add_argument("--rig-yaml", type=Path, help="Apply full profile to matching images")
@@ -276,6 +294,10 @@ def main():
         _, _, args.camera_shift_ms, k, d, size = load_profile(args.rig_yaml)
         args.extrinsic_yaml = args.rig_yaml
         camera = k, d, size
+    live_stamps = None
+    if args.live_mask:
+        with np.load(args.live_mask, allow_pickle=False) as live:
+            live_stamps = live["image_ns"]
     cv2.setNumThreads(args.cv)
     ros_args = ["--ros-args", "--log-level", "error",
                 "-p", f"camera_time_offset_ms:={args.camera_shift_ms}"]
@@ -288,7 +310,7 @@ def main():
     try:
         data = replay(node, load(node, args.bag, args.warmup_ms, args.portrait_v7, camera),
                       round(args.camera_shift_ms * 1e6), args.trace_updates, args.control, args.trace_zupt,
-                      args.trace_map)
+                      args.trace_map, live_stamps)
         np.savez(args.output, **data)
         if args.reference:
             with np.load(args.reference) as ref:

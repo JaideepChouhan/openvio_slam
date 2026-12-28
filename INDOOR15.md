@@ -1,5 +1,9 @@
 # Indoor15 · first bounded VIO and sparse map benchmark
 
+This is the original benchmark at `525c654`. See the
+[frame selection and queue follow-up](FRAME_SELECTION.md) for the revised
+sampling schedule, recovery budget and measured trade-offs.
+
 **Decision — hold at 15 FPS.** The laptop can process the recorded frames within a
 66.7 ms period. Position and depth still miss the proposed accuracy targets.
 More points would currently give a denser picture of an inaccurate scene.

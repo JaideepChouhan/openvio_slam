@@ -2,6 +2,7 @@
 # Set the phone to 15 FPS too. The VIO limiter cannot save upstream JPEG work.
 frontend:
   camera_hz: 15
+  phase_reference: imu  # first_image reproduces the original pacing control
   max_active: 80
   n_features: 80
   grid_rows: 4

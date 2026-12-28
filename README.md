@@ -282,6 +282,13 @@ three seconds and the camera check adds at least half a second. See the
 
 ## Estimator performance
 
+[Frame selection, optical flow and queue stress tests](FRAME_SELECTION.md)
+
+Indoor15 now anchors its sampling schedule to the IMU clock and gives
+tracking priority over display mapping. Three startup offsets produced
+identical trajectories on the sideways recording. Accuracy still varies
+when images go missing during motion.
+
 [Indoor15 operating limits and first live benchmark](INDOOR15.md) · [15 FPS profile](config/indoor15.yaml)
 
 The first bounded run delivered 14.67 Hz odometry with 80 active tracks as
