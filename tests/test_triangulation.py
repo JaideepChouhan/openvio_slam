@@ -85,3 +85,18 @@ def test_track_retirement_preserves_consumers():
     retired, active = manager.process_frame(None, pts[:1], [True], [], [], 3)
     assert not active and not manager._features
     assert len(retired) == 1 and retired[0].n_observations == 3
+
+
+def test_batched_dlt_matches_per_view_projection():
+    from openvio_slam.map.triangulator import dlt_matrix
+    from scipy.spatial.transform import Rotation
+    rng = np.random.default_rng(18)
+    for count in (2, 4, 12):
+        poses = list(zip(Rotation.random(count, random_state=rng).as_matrix(),
+                         rng.normal(size=(count, 3))))
+        observations = rng.normal(size=(count, 2))
+        expected = []
+        for (rotation, center), (u, v) in zip(poses, observations):
+            p = np.column_stack((rotation.T, -rotation.T @ center))
+            expected.extend([u*p[2]-p[0], v*p[2]-p[1]])
+        np.testing.assert_allclose(dlt_matrix(poses, observations), expected, atol=1e-14)

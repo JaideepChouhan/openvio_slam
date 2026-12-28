@@ -32,6 +32,7 @@ from openvio_slam.frontend.frame_queue import FrameQueue
 from openvio_slam.frontend.limits import FramePacer, MapLimits
 
 from openvio_slam.estimator.msckf import MSCKF
+from openvio_slam.map.triangulator import dlt_matrix
 from openvio_slam.frontend.orb_extractor import ORBExtractor
 from openvio_slam.frontend.klt_tracker import KLTTracker
 from openvio_slam.frontend.feature_manager import FeatureManager
@@ -797,20 +798,11 @@ class OpenVIOSLAMNode(Node):
     @staticmethod
     def _triangulate_dlt(poses, obs_norm, *, rank_check=False):
         """Direct Linear Transform triangulation."""
-        A_mat = []
-        for (R_GC, p_GC), uv in zip(poses, obs_norm):
-            R = R_GC.T
-            t = -(R @ p_GC)
-            P = np.hstack([R, t.reshape(3, 1)])
-            u, v = float(uv[0]), float(uv[1])
-            A_mat.append(u * P[2] - P[0])
-            A_mat.append(v * P[2] - P[1])
-
-        A_np = np.array(A_mat, dtype=np.float64)
-        if A_np.shape[0] < 4:
+        if len(poses) < 2:
             return None
+        A_np = dlt_matrix(poses, obs_norm)
         try:
-            _, s, Vt = np.linalg.svd(A_np)
+            _, s, Vt = np.linalg.svd(A_np, full_matrices=False)
         except np.linalg.LinAlgError:
             return None
         # Homogeneous DLT has one null direction even for perfect geometry.

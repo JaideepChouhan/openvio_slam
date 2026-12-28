@@ -310,32 +310,31 @@ class MSCKF:
 
         n_obs = len(cam_indices)
         H = np.zeros((2 * n_obs, self.state.state_dim))
-        r = np.zeros(2 * n_obs)
-        H_f = np.zeros((2 * n_obs, 3))
-
-        for k, (cam_idx, uv_meas) in enumerate(zip(cam_indices, obs_for_cams)):
-            R_GC, p_GC = poses[k]
-            p_cam = R_GC.T @ (p3d_world - p_GC)
-
-            if p_cam[2] < 0.1:
-                return None
-
-            try:
-                z_hat, J_proj = self.camera.project_point(p_cam)
-            except ValueError:
-                return None
-
-            r[2*k:2*k+2] = self._pixel_scale * (np.asarray(uv_meas) - z_hat)
-            J_proj = self._pixel_scale[:, None] * J_proj
-
-            J_p_dtheta = hat(p_cam)
-            J_p_dp     = -R_GC.T
-
-            cam_col = self.state.IMU_DIM + cam_idx * self.state.CAM_DIM
-            H[2*k:2*k+2, cam_col:cam_col+3]   = J_proj @ J_p_dtheta
-            H[2*k:2*k+2, cam_col+3:cam_col+6] = J_proj @ J_p_dp
-
-            H_f[2*k:2*k+2, :] = J_proj @ R_GC.T
+        # Project the track in a single batch. Each camera contributes
+        # only its own two rows and six columns to the clone Jacobian.
+        rotations = np.asarray([rot for rot, _ in poses]).transpose(0, 2, 1)
+        centers = np.asarray([center for _, center in poses])
+        xyz = (rotations @ (p3d_world - centers)[:, :, None])[:, :, 0]
+        x, y, z = xyz.T
+        if np.any(z < .1):
+            return None
+        prediction = xyz[:, :2] / z[:, None]
+        r = ((np.asarray(obs_for_cams) - prediction) * self._pixel_scale).ravel()
+        projection = np.zeros((n_obs, 2, 3))
+        projection[:, 0, 0] = projection[:, 1, 1] = 1/z
+        projection[:, :, 2] = -xyz[:, :2] / (z*z)[:, None]
+        projection *= self._pixel_scale[:, None]
+        skew = np.zeros((n_obs, 3, 3))
+        skew[:, 0, 1], skew[:, 0, 2] = -z, y
+        skew[:, 1, 0], skew[:, 1, 2] = z, -x
+        skew[:, 2, 0], skew[:, 2, 1] = -y, x
+        landmark = projection @ rotations
+        H_f = landmark.reshape(2*n_obs, 3)
+        clones = H[:, self.state.IMU_DIM:].reshape(
+            n_obs, 2, self.state.n_cameras, self.state.CAM_DIM)
+        rows = np.arange(n_obs)
+        clones[rows, :, cam_indices, :3] = projection @ skew
+        clones[rows, :, cam_indices, 3:] = -landmark
 
         Q_null, upper = np.linalg.qr(H_f, mode='complete')
         # Eliminating three columns requires a locally observable landmark.

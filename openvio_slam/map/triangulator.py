@@ -10,6 +10,18 @@ import numpy as np
 from typing import List, Tuple, Optional
 
 
+def dlt_matrix(poses, observations):
+    """Stack u P3 - P1 and v P3 - P2 for every camera in a track."""
+    count = len(poses)
+    projection = np.empty((count, 3, 4))
+    rotation = projection[:, :, :3]
+    rotation[:] = np.asarray([r for r, _ in poses]).transpose(0, 2, 1)
+    centers = np.asarray([c for _, c in poses])
+    projection[:, :, 3:] = -(rotation @ centers[:, :, None])
+    xy = np.asarray(observations).reshape(count, 2, 1)
+    return (xy * projection[:, 2:3] - projection[:, :2]).reshape(-1, 4)
+
+
 class Triangulator:
 
     def triangulate_dlt(
@@ -43,15 +55,8 @@ class Triangulator:
         if np.degrees(np.arccos(np.clip(min_cosine, -1., 1.))) < min_parallax_deg:
             return None
 
-        # DLT system
-        A = np.zeros((2 * n, 4))
-        for i, ((R_GC, p_GC), obs) in enumerate(zip(poses, observations)):
-            P = np.hstack([R_GC.T, -(R_GC.T @ p_GC).reshape(3, 1)])
-            x, y = obs[0], obs[1]
-            A[2*i]   = x * P[2] - P[0]
-            A[2*i+1] = y * P[2] - P[1]
-
-        _, _, Vt = np.linalg.svd(A)
+        A = dlt_matrix(poses, observations)
+        _, _, Vt = np.linalg.svd(A, full_matrices=False)
         X_homog = Vt[-1]
 
         if abs(X_homog[3]) < 1e-8:
@@ -59,17 +64,11 @@ class Triangulator:
 
         p3d = X_homog[:3] / X_homog[3]
 
-        # Validity checks
-        for R_GC, p_GC in poses:
-            p_cam = R_GC.T @ (p3d - p_GC)
-            if p_cam[2] < 0.1:
-                return None
-
-        for (R_GC, p_GC), obs in zip(poses, observations):
-            p_cam = R_GC.T @ (p3d - p_GC)
-            z_hat = p_cam[:2] / p_cam[2]
-            err = np.linalg.norm(np.asarray(obs) - z_hat)
-            if err > max_reproj_error:
-                return None
-
+        centers = np.asarray([center for _, center in poses])
+        xyz = (rotations.transpose(0, 2, 1) @ (p3d - centers)[:, :, None])[:, :, 0]
+        if np.any(xyz[:, 2] < 0.1):
+            return None
+        residual = xyz[:, :2] / xyz[:, 2:] - observations
+        if np.any(np.sum(residual**2, axis=1) > max_reproj_error**2):
+            return None
         return p3d
