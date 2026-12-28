@@ -1,0 +1,66 @@
+# Benchmark v1. Use only with this mount, 640x480 and the 0.9405 IMU publisher.
+# Set the phone to 15 FPS too. The VIO limiter cannot save upstream JPEG work.
+frontend:
+  camera_hz: 15
+  max_active: 80
+  n_features: 80
+  grid_rows: 4
+  grid_cols: 5
+  min_features: 50
+  min_track_length: 3
+  fast_threshold: 25
+  scale_factor: 1.2
+  n_levels: 8
+map:
+  max_map_points: 8000
+  admission:
+    min_depth_m: 0.35
+    max_depth_m: 1.50
+    min_parallax_deg: 2.0
+    max_error_px: 3.0
+    min_views: 4
+estimator:
+  attitude_confidence: 0.99
+  chi2_threshold: 0.95
+  pixel_noise: 0.5
+  visual_velocity: true
+  visual_velocity_accel_calibration:
+    gain: 1.063264221158958
+    offset_mps2:
+    - 0.1488448930706414
+    - 0.05936365007298588
+    - 0.6914856321148958
+  visual_velocity_block_s: 0.7
+  window_size: 12
+imu:
+  accel_bias_walk: 0.001
+  accel_calibration: null
+  accel_noise: 0.085
+  force_at_endpoint: false
+  frame_id: imu_link
+  gravity: 9.81
+  gyro_bias_walk: 0.0001
+  gyro_noise: 0.005
+  rate_hz: 100
+constraints:
+  planar_enabled: false
+  planar_pitch_noise: 0.01
+  planar_roll_noise: 0.01
+  planar_vz_noise: 0.05
+  zupt_dwell_s: 0.2
+  zupt_gyro_var_threshold: 0.1
+  zupt_max_rate: 0.5
+  zupt_min_features: 15
+  zupt_noise: 0.05
+  zupt_quiet_force: 0.1
+  zupt_quiet_rate: 0.05
+  zupt_release_s: 0.08
+  zupt_steady_band: 0.005
+  zupt_visual_flow_px_threshold: 1.0
+init:
+  condition_on_gravity: false
+  min_parallax_deg: 2.0
+  min_pnp_inliers: 20
+  static_init_duration: 3.0
+  static_max_accel_std: 0.1
+  static_max_rate: 0.05

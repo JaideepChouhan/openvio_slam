@@ -50,6 +50,8 @@ def generate_launch_description():
     pkg = FindPackageShare('openvio_slam')
 
     args = [
+        DeclareLaunchArgument('slam_yaml', default_value=PathJoinSubstitution(
+            [pkg, 'config', 'slam.yaml']), description='VIO processing profile'),
         DeclareLaunchArgument('vio_blas_threads', default_value='1'),
         DeclareLaunchArgument('vio_cv_threads', default_value='1'),
         DeclareLaunchArgument('max_camera_coast_s', default_value='1.5',
@@ -223,8 +225,7 @@ def generate_launch_description():
                 LaunchConfiguration('camera_time_offset_ms'), value_type=float),
             'gyro_noise':     0.005,
             'accel_noise':    0.085,
-            'slam_yaml':      PathJoinSubstitution(
-                                  [pkg, 'config', 'slam.yaml']),
+            'slam_yaml':      LaunchConfiguration('slam_yaml'),
             'extrinsic_yaml': LaunchConfiguration('rig_extrinsic'),
         }],
         arguments=['--ros-args', '--log-level', log_level],

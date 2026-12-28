@@ -12,6 +12,7 @@ setup(
         ('share/' + package_name + '/launch', ['launch/openvio_slam.launch.py']),
         ('share/' + package_name + '/config', [
             'config/slam.yaml', 'config/extrinsic.yaml',
+            'config/indoor15.yaml', 'config/uno_phone_rig.yaml',
             'config/imu_loopback.xml', 'config/vio_loopback.xml',
         ]),
     ],

@@ -29,6 +29,7 @@ import cv2
 import yaml
 from pathlib import Path as FilePath
 from openvio_slam.frontend.frame_queue import FrameQueue
+from openvio_slam.frontend.limits import FramePacer, MapLimits
 
 from openvio_slam.estimator.msckf import MSCKF
 from openvio_slam.frontend.orb_extractor import ORBExtractor
@@ -167,7 +168,7 @@ class OpenVIOSLAMNode(Node):
         self.get_logger().info(f'Camera time correction {offset_ms:+.3f} ms')
 
     def _load_config(self) -> dict:
-        """Load slam.yaml, fall back to ROS parameters if file missing."""
+        """Keep default discovery, but never silently replace a named profile."""
         yaml_path = self.get_parameter('slam_yaml').value
         search_paths = [
             yaml_path,
@@ -182,6 +183,8 @@ class OpenVIOSLAMNode(Node):
                 self.get_logger().info(f"Loaded slam.yaml from {p}")
                 break
             except FileNotFoundError:
+                if p == yaml_path and yaml_path not in ('', 'config/slam.yaml'):
+                    raise
                 continue
 
         fe = slam_cfg.get('frontend', {})
@@ -191,6 +194,13 @@ class OpenVIOSLAMNode(Node):
         it = slam_cfg.get('init', {})
         ma = slam_cfg.get('map', {})
 
+        self._map_trace = None  # Optional offline benchmark callback
+        self._pacer = FramePacer(fe['camera_hz']) if 'camera_hz' in fe else None
+        self._map_limits = MapLimits(**ma['admission']) if 'admission' in ma else None
+        if self._map_limits and self._map_limits.min_views > es.get('window_size', 12):
+            raise ValueError('Map min_views exceeds the clone window')
+        if int(ma.get('max_map_points', 8000)) < 1:
+            raise ValueError('Map capacity must be positive')
         profile = im.get('accel_calibration')
         self._accel_calibration = None if profile is None else AccelCalibration(profile)
         local = es.get('visual_velocity_accel_calibration')
@@ -203,6 +213,7 @@ class OpenVIOSLAMNode(Node):
         return {
             'frontend': {
                 'n_features':     fe.get('n_features', self.get_parameter('n_features').value),
+                'max_active':     fe.get('max_active'),
                 'grid_rows':      fe.get('grid_rows', 4),
                 'grid_cols':      fe.get('grid_cols', 5),
                 'min_features':   fe.get('min_features', 200),
@@ -478,6 +489,8 @@ class OpenVIOSLAMNode(Node):
                 f"Expected calibrated {model.width}×{model.height} packed BGR8.",
                 throttle_duration_sec=2.)
             return
+        if self._pacer is not None and not self._pacer.accept(msg.header.stamp):
+            return
         self._img_queue.put(msg)
 
     def _image_worker(self):
@@ -656,9 +669,12 @@ class OpenVIOSLAMNode(Node):
         cam_dict = {cam.frame_id: (cam.R_GC, cam.p_GC) for cam in cam_window}
         new_pts = []
 
+        reject_admission = 0
+        limits = self._map_limits
+        min_views = limits.min_views if limits else 3
         for feat in marginalized_features:
             candidates += 1
-            if feat.n_observations < 3:
+            if feat.n_observations < min_views:
                 reject_no_obs += 1
                 continue
 
@@ -667,10 +683,12 @@ class OpenVIOSLAMNode(Node):
             for frame_id, uv_norm in feat.observations:
                 cam = cam_dict.get(frame_id)
                 if cam is not None:
+                    if not poses:
+                        first_id = frame_id
                     poses.append(cam)
                     obs_norm.append(np.asarray(uv_norm, dtype=np.float64))
 
-            if len(poses) < 3:
+            if len(poses) < min_views:
                 reject_no_obs += 1
                 continue
 
@@ -682,17 +700,27 @@ class OpenVIOSLAMNode(Node):
             cos_ang = float(np.clip(bearing_0 @ bearing_n, -1.0, 1.0))
             parallax_deg = np.degrees(np.arccos(cos_ang))
 
-            if parallax_deg < 2.0: # was 0.5
+            if parallax_deg < (limits.min_parallax_deg if limits else 2.0):
                 reject_parallax += 1
                 continue
 
-            p3d = self._triangulate_dlt(poses, obs_norm)
+            p3d = self._triangulate_dlt(poses, obs_norm, rank_check=limits is not None)
             if p3d is None:
                 reject_dlt_fail += 1
                 continue
 
             # Sanity checks (relaxed for indoor Pi‑5 usage)
             if not np.all(np.isfinite(p3d)):
+                continue
+
+            if limits is not None:
+                if limits.accepts(p3d, poses, obs_norm, self._camera_model):
+                    new_pts.append(p3d.astype(np.float32))
+                    accepted += 1
+                    if self._map_trace is not None:
+                        self._map_trace(first_id, p3d, poses, obs_norm[0])
+                else:
+                    reject_admission += 1
                 continue
 
             behind = False
@@ -763,11 +791,11 @@ class OpenVIOSLAMNode(Node):
             self.get_logger().info(
                 f"Triangulation: {candidates} candidates → {accepted} accepted "
                 f"(obs:{reject_no_obs} dlt:{reject_dlt_fail} behind:{reject_behind} "
-                f"parallax:{reject_parallax} reproj:{reject_reproj} depth:{reject_depth})",
+                f"parallax:{reject_parallax} reproj:{reject_reproj} depth:{reject_depth} admission:{reject_admission})",
                 throttle_duration_sec=2.0)
 
     @staticmethod
-    def _triangulate_dlt(poses, obs_norm):
+    def _triangulate_dlt(poses, obs_norm, *, rank_check=False):
         """Direct Linear Transform triangulation."""
         A_mat = []
         for (R_GC, p_GC), uv in zip(poses, obs_norm):
@@ -785,7 +813,10 @@ class OpenVIOSLAMNode(Node):
             _, s, Vt = np.linalg.svd(A_np)
         except np.linalg.LinAlgError:
             return None
-        if s[-1] < 1e-10 or s[0] / s[-1] > 1e5:
+        # Homogeneous DLT has one null direction even for perfect geometry.
+        # In the bounded profile condition the three constrained directions.
+        smallest = s[-2] if rank_check else s[-1]
+        if smallest < 1e-10 or s[0] / smallest > 1e5:
             return None
 
         X_h = Vt[-1]
@@ -892,6 +923,7 @@ class OpenVIOSLAMNode(Node):
 
         self.get_logger().info(
             f"  Frames: {self._frame_id} | Avg: {avg_ms:.1f}ms | "
+            f"Paced out: {self._pacer.skipped if self._pacer else 0} | "
             f"Features: {n_feats} | MapPts: {n_map} | "
             f"Visual batches rejected: {self._msckf.rejected_batches}/{self._msckf.visual_batches} | "
             f"Limited: {self._msckf.limited_batches} | "

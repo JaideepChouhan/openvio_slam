@@ -57,6 +57,10 @@ class FeatureManager:
         self.min_track_length = config.get('min_track_length', 3)
         self.min_features     = config.get('min_features', 150)
         self.max_features     = config.get('n_features', 300)
+        self.max_active = config.get('max_active')
+        if self.max_active is not None and (
+                type(self.max_active) is not int or self.max_active < max(1, self.min_features)):
+            raise ValueError("max_active must be a positive integer >= min_features")
         self.camera = camera_model
 
         self._features: Dict[int, Feature] = {}
@@ -115,6 +119,14 @@ class FeatureManager:
                 idx = still_active_ids.index(feat_id)
                 still_active_pts.pop(idx)
                 still_active_ids.pop(idx)
+
+        # n_features bounds one detection pass. Cap the combined population
+        # after retirement, sampling across the detector's spatial buckets.
+        if self.max_active is not None:
+            free = self.max_active - len(still_active_ids)
+            if free < len(new_pts):
+                take = np.linspace(0, len(new_pts)-1, free, dtype=int)
+                new_pts, new_descs = new_pts[take], new_descs[take]
 
         # Add new features
         for pt_px, desc in zip(new_pts, new_descs):

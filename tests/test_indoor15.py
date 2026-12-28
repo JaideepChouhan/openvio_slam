@@ -1,0 +1,107 @@
+"""Contracts for the opt-in compute and sparse geometry limits."""
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from openvio_slam.frontend.feature_manager import FeatureManager
+from openvio_slam.frontend.limits import FramePacer, MapLimits
+from tools.indoor_report import board_depth
+
+
+def stamp(ns):
+    sec, nanosec = divmod(ns, 10**9)
+    return SimpleNamespace(sec=sec, nanosec=nanosec)
+
+
+def test_pacer_rate_jitter_and_no_catchup():
+    p = FramePacer(15)
+    assert sum(p.accept(stamp(round(i*1e9/30))) for i in range(300)) == 150
+    assert p.skipped == 150
+    assert p.accept(stamp(15_000_000_000))
+    assert not p.accept(stamp(15_001_000_000))
+    p = FramePacer(15)
+    assert all(p.accept(stamp(round(i*1e9/15)+i % 2*8_000_000)) for i in range(150))
+
+
+@pytest.mark.parametrize('rate', [0, -1, float('nan'), True, 500])
+def test_bad_rate(rate):
+    with pytest.raises(ValueError):
+        FramePacer(rate)
+
+
+@pytest.mark.parametrize('limit,expected', [(5, 5), (None, 8)])
+def test_refill_bounds_total_population(limit, expected):
+    mgr = FeatureManager(dict(min_features=4, max_active=limit),
+                         SimpleNamespace(rectified_to_normalized=lambda x: x))
+    new = np.arange(8).reshape(4, 2)
+    desc = np.zeros((4, 32), np.uint8)
+    for _ in range(2):
+        mgr.process_frame(None, mgr.current_pts, np.ones(mgr.n_active, bool), new, desc, 12)
+    assert mgr.n_active == expected
+    with pytest.raises(ValueError):
+        FeatureManager(dict(min_features=4, max_active=3), None)
+
+
+def test_map_depth_and_pixel_errors_checked_in_every_view():
+    limits = MapLimits(.35, 1.5, 2, 3, 4)
+    camera = SimpleNamespace(fx=500, fy=600)
+    poses = [(np.eye(3), np.zeros(3))]*4
+    uv = np.zeros((4, 2))
+    for z in [.35, 1.5]:
+        assert limits.accepts(np.array([0., 0., z]), poses, uv, camera)
+    point = np.array([0., 0., 1.])
+    assert not limits.accepts(point, poses[:3], uv[:3], camera)
+    assert not limits.accepts(point, poses, uv[:3], camera)
+    for dz in [-.51, .66, 2.]:
+        moved = poses[:-1]+[(np.eye(3), np.array([0, 0, dz]))]
+        assert not limits.accepts(point, moved, uv, camera)
+    uv[-1, 1] = .0051
+    assert not limits.accepts(point, poses, uv, camera)
+    with pytest.raises(ValueError):
+        MapLimits(1., .75, 2., 3., 4)
+
+
+def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
+    pytest.importorskip('rclpy')
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root/'openvio_slam/ros'))
+    from vio_node import OpenVIOSLAMNode as Node
+    poses = [(np.eye(3), np.array([x, 0., 0.])) for x in np.arange(4)*.015]
+    point = np.array([.03, .01, .65])
+    obs = [(point-p)[:2]/point[2] for _, p in poses]
+    np.testing.assert_allclose(Node._triangulate_dlt(poses, obs, rank_check=True), point)
+    assert Node._triangulate_dlt(poses[:1]*4, obs[:1]*4, rank_check=True) is None
+    node = Mock()
+    node.get_parameter.return_value.value = str(root/'config/indoor15.yaml')
+    cfg = Node._load_config(node)
+    assert cfg['frontend']['max_active'] == 80
+    assert node._map_limits.min_views == 4
+    assert node._pacer.period_ns == round(1e9/15)
+    node.get_parameter.return_value.value += '.missing'
+    with pytest.raises(FileNotFoundError):
+        Node._load_config(node)
+
+
+def test_reference_plane_excludes_background_and_handles_tilt():
+    k = np.diag([500., 510., 1.])
+    wc = Rotation.from_euler('y', [30., 30.], degrees=True)
+    board = np.array([[0., 0., .6]]*2)
+    samples = np.array([[50., 0., .65, 5], [250., 0., 1., 4]])
+    z, estimate = board_depth(samples, k, wc, board, np.array([.08, .06]))
+    np.testing.assert_allclose(z, [.6/(1-.1*np.tan(np.pi/6))])
+    np.testing.assert_allclose(estimate, [.65])
+
+
+def test_live_trace_undoes_offset_and_excludes_recording_edges():
+    from tools.live_trace import summarize
+    stamps = {'/camera_info': [10, 20, 30, 40, 50, 60], '/odom': [17, 37, 47]}
+    t, report = summarize(stamps, -3)
+    np.testing.assert_array_equal(t, [20, 40, 50])
+    assert report['camera_in_odom_span'] == 4
+    assert report['camera_without_pose'] == report['camera_inside_largest_pose_gap'] == 1
+    with pytest.raises(ValueError):
+        summarize(stamps, 12)

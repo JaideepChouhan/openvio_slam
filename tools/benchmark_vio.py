@@ -71,7 +71,8 @@ def batch_stats(tracks, covariance, variance):
     return dict(tracks=len(tracks), dof=len(r), nis=nis, limit95=float(chi2.ppf(.95, len(r))))
 
 
-def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, trace_zupt=False):
+def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, trace_zupt=False,
+           trace_map=False):
     if trace_zupt:
         from tools.zupt_report import StopTrace
         stop_trace = StopTrace(node)
@@ -134,6 +135,25 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
         from openvio_slam.imu.timeline import camera_stamp
         if node._camera_offset_ns != camera_shift_ns:
             raise ValueError("Replay and ROS time corrections disagree")
+    pacer = getattr(node, '_pacer', None)
+    active, retained = [], []
+    if trace_map:
+        if node._map_limits is None:
+            raise ValueError("--trace-map requires map.admission in the profile")
+        map_stamps, samples = [], []
+
+        def record_map(first_id, point, poses, uv):
+            # image_ns contains completed frames up through the preceding clone.
+            age = node._frame_id - first_id
+            if not 0 < age <= len(image_ns):
+                raise ValueError("No matching image for map observation")
+            rotation, center = poses[0]
+            camera = node._camera_model
+            z = (rotation.T @ (point-center))[2]
+            map_stamps.append(image_ns[-age])
+            samples.append((camera.cx+camera.fx*uv[0], camera.cy+camera.fy*uv[1], z, len(poses)))
+
+        node._map_trace = record_map
     advance_ms, lags, residuals = [], [], []
     start = time.perf_counter()
     cpu = time.process_time()
@@ -143,6 +163,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
             node._imu_callback(msg)
         else:
             stamp, bgr = msg
+            if pacer is not None and not pacer.accept(stamp):
+                continue
             original_ns = stamp.sec * 10**9 + stamp.nanosec
             if timeline is not None:
                 ns = original_ns + camera_shift_ns
@@ -167,6 +189,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
                 sample = getattr(node, '_visual_sample', None)
                 if sample is not None:
                     velocities.append(sample)
+                active.append(node._feature_mgr.n_active)
+                retained.append(node._map_pts_count)
                 s = msckf.state
                 stamps.append(t)
                 image_ns.append(original_ns)
@@ -195,6 +219,11 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
             visual_mps=np.array([s.body_mps for s in velocities]).reshape(-1, 3),
             depth_m=np.array([s.depth_m for s in velocities]),
             coherence=np.array([s.coherence for s in velocities]))
+    data.update(active_tracks=np.asarray(active), map_retained=np.asarray(retained))
+    if trace_map:
+        node._map_trace = None
+        data.update(map_image_ns=np.asarray(map_stamps, dtype=np.int64),
+                    map_uv_depth_views=np.asarray(samples).reshape(-1, 4))
     if trace_zupt:
         data.update(stop_trace.arrays())
     for key in ("states", "covariance"):
@@ -202,6 +231,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
             raise ValueError(f"Nonfinite {key}")
     collect_stats(msckf)
     print(json.dumps(dict(blas=os.environ["OPENBLAS_NUM_THREADS"], cv=cv2.getNumThreads(),
+                          active_peak=max(active), map_peak=max(retained),
+                          paced_out=pacer.skipped if pacer else 0,
                           input_s=(events[-1][0]-events[0][0])*1e-9, wall_s=elapsed,
                           cpu_s=seconds, samples=len(states), candidates=len(decisions),
                           accepted=int(data["decisions"][:, 1].sum()),
@@ -233,6 +264,8 @@ def main():
     parser.add_argument("--cv", type=int, default=1)
     parser.add_argument("--portrait-v7", action="store_true",
                         help="Test old portrait canvas intrinsics on confirmed v7 bags only")
+    parser.add_argument("--trace-map", action="store_true",
+                        help="Save bounded sparse map observations for indoor_report.py")
     parser.add_argument("--rig-yaml", type=Path, help="Apply full profile to matching images")
     args = parser.parse_args()
     camera = None
@@ -254,7 +287,8 @@ def main():
     node = OpenVIOSLAMNode()
     try:
         data = replay(node, load(node, args.bag, args.warmup_ms, args.portrait_v7, camera),
-                      round(args.camera_shift_ms * 1e6), args.trace_updates, args.control, args.trace_zupt)
+                      round(args.camera_shift_ms * 1e6), args.trace_updates, args.control, args.trace_zupt,
+                      args.trace_map)
         np.savez(args.output, **data)
         if args.reference:
             with np.load(args.reference) as ref:

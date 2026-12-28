@@ -282,6 +282,12 @@ three seconds and the camera check adds at least half a second. See the
 
 ## Estimator performance
 
+[Indoor15 operating limits and first live benchmark](INDOOR15.md) · [15 FPS profile](config/indoor15.yaml)
+
+The first bounded run delivered 14.67 Hz odometry with 80 active tracks as
+the ceiling. Stay at 15 FPS while testing latency, metric scale and depth.
+The sparse display cloud has no validated mapping range yet.
+
 [Multi-depth validation](NATURAL_VALIDATION.md) · [Visual velocity and metric scale](VISUAL_VELOCITY.md) · [Zero-velocity updates and motion detection](ZUPT.md) · [Stop decision audit](tools/zupt_report.py)
 
 The estimator logs motion state separately from velocity corrections. An

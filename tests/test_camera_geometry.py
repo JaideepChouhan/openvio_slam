@@ -52,7 +52,7 @@ def test_vio_drops_incompatible_frames_before_imu_consumption(monkeypatch):
     # Match the executable entry point used by CMake and benchmark_vio.
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "openvio_slam/ros"))
     from vio_node import OpenVIOSLAMNode
-    node = Mock(_camera_ready=False, _calib_size=(800, 600))
+    node = Mock(_pacer=None, _camera_ready=False, _calib_size=(800, 600))
     OpenVIOSLAMNode._camera_info_callback(node, SimpleNamespace(width=600, height=800))
     assert not node._camera_ready
     node._camera_ready = True
