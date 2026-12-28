@@ -1,0 +1,178 @@
+"""Offline diagnostics for imu_capture.py recordings, independent of ROS."""
+import argparse
+import operator
+import struct
+from functools import reduce
+from pathlib import Path
+
+import numpy as np
+
+if __package__:
+    from .imu_capture import HEADER
+else:
+    from imu_capture import HEADER
+
+PAYLOAD = {0x55: struct.Struct("<I9f"), 0x56: struct.Struct("<I6B")}
+
+
+def decode(stream):
+    """Use receipt time of the final chunk of a packet, including batched reads."""
+    samples, events = [], []
+    bad = skipped = 0
+    stop_ns = None
+    buf = bytearray()
+    while header := stream.read(HEADER.size):
+        if len(header) != HEADER.size:
+            break
+        ns, size = HEADER.unpack(header)
+        if not size:
+            stop_ns = ns
+            continue
+        chunk = stream.read(size)
+        if len(chunk) < size:
+            break
+        buf.extend(chunk)
+        while len(buf) >= 2:
+            fmt = PAYLOAD.get(buf[1]) if buf[0] == 0xaa else None
+            if fmt:
+                length = fmt.size + 3
+                if len(buf) < length:
+                    break
+                if reduce(operator.xor, buf[2:length]) == 0:
+                    rows = samples if buf[1] == 0x55 else events
+                    rows.append((ns, *fmt.unpack_from(buf, 2)))
+                    del buf[:length]
+                    continue
+                bad += 1
+            del buf[0]
+            skipped += 1
+    totals = dict(bad_xor=bad, discarded=skipped, tail=len(buf), partial_chunk=bool(header))
+    if stop_ns is not None and samples:
+        totals['final_sample_age_s'] = (stop_ns-samples[-1][0])/1e9
+    return np.array(samples, float), events, totals
+
+
+def fault_context(s, events):
+    """Bracket each firmware fault by serial order, including an open-ended loss."""
+    for ns, tick, first, retry, who, power, gyro, accel in events:
+        i = np.searchsorted(s[:, 0], ns)
+        row = dict(tick=tick, first=first, retry=retry, registers=bytes(
+            (who, power, gyro, accel)).hex(' '), gap_ms=None)
+        if i and (i == len(s) or s[i, 0] > ns):
+            row['previous_dps'] = round(float(np.rad2deg(np.linalg.norm(s[i-1, 2:5]))), 2)
+            if i < len(s):
+                row['gap_ms'] = int(intervals(s[i-1:i+1, 1])[0])
+        yield row
+
+
+def intervals(ticks):
+    return np.diff(ticks.astype(np.int64)) % (1 << 32)
+
+
+def summarize(s):
+    """Gyro units are degrees/s, acceleration is firmware m/s² except where labelled."""
+    if len(s) < 2 or not np.isfinite(s[:, :8]).all():
+        raise ValueError("Need at least two finite IMU samples")
+    dt = intervals(s[:, 1])
+    arrivals = np.diff(s[:, 0]) * 1e-6
+    g = np.rad2deg(s[:, 2:5])
+    a = s[:, 5:8]
+    norm = np.linalg.norm
+    summary = dict(
+        samples=len(s), arrival_span_s=(s[-1, 0]-s[0, 0])*1e-9,
+        dt_ms_max=int(dt.max()), zero_dt=int(sum(dt == 0)),
+        gaps_over_15ms=int(sum(dt > 15)), gaps_over_50ms=int(sum(dt > 50)),
+        receipt_ms_p99_max=np.percentile(arrivals, [99, 100]),
+        receipt_over_15ms=int(sum(arrivals > 15)),
+        repeated_six_axis=int(np.all(np.diff(s[:, 2:8], axis=0) == 0, axis=1).sum()),
+        gyro_mean=g.mean(0), gyro_sd=g.std(0, ddof=1),
+        gyro_peak_xyz=abs(g).max(0), gyro_norm_max=norm(g, axis=1).max(),
+        accel_mean=a.mean(0), accel_sd=a.std(0, ddof=1),
+        accel_peak_xyz_g=abs(a).max(0)/9.80665,
+        accel_norm_min_max_g=np.percentile(norm(a, axis=1)/9.80665, [0, 100]),
+        near_rail=int(np.any(np.c_[abs(g)/2000, abs(a)/(8*9.80665)] >= .98, axis=1).sum()),
+    )
+    if np.all((dt > 0) & (dt <= 15)):
+        summary.update(hz=1000/dt.mean(), gyro_path_deg=dt @ norm(g[1:], axis=1)/1000)
+    return summary
+
+
+def stationary(s, gain, offset, publisher_gain):
+    """Only apply to known holds. Use the mean force as an approximate up axis."""
+    dt = intervals(s[:, 1])
+    if not len(dt) or not np.all((dt > 0) & (dt <= 15)):
+        raise ValueError("Discontinuous hold")
+    a = s[:, 5:8].mean(0)
+    published = a * publisher_gain
+    local = (published-offset)*gain
+    g = np.rad2deg(s[:, 2:5])
+    up = local / np.linalg.norm(local)
+    mean_angle = dt @ g[1:]/1000
+    return dict(force_norm_unscaled_published_local=np.linalg.norm(
+        [a, published, local], axis=1),
+        gyro_vertical_dps=g.mean(0) @ up, integrated_vertical_deg=mean_angle @ up)
+
+
+def tilt_check(s, gain, offset, publisher_gain, hold_s=3):
+    """Compare gyro-integrated up with the independent final mean force direction."""
+    from scipy.spatial.transform import Rotation
+
+    dt = intervals(s[:, 1])
+    t = np.r_[0., dt.cumsum()/1000]
+    if hold_s <= 0 or t[-1] < 2*hold_s or not np.all((dt > 0) & (dt <= 15)):
+        raise ValueError("Need continuous motion bracketed by two stationary holds")
+    start, end = s[t < hold_s], s[t > t[-1]-hold_s]
+    for hold in (start, end):
+        if (np.linalg.norm(hold[:, 2:5], axis=1).max() > .02 or
+                np.linalg.norm(hold[:, 5:8].std(0)) > .1):
+            raise ValueError("Motion in endpoint hold")
+
+    def up(hold):
+        f = (hold[:, 5:8].mean(0)*publisher_gain-offset)*gain
+        return f/np.linalg.norm(f)
+
+    def error(bias):
+        rate = (s[1:, 2:5]+s[:-1, 2:5])*.5 - bias
+        # R maps current body to initial body. Apply the increments in order.
+        R = np.eye(3)
+        for step in Rotation.from_rotvec(rate * (dt[:, None]/1000)).as_matrix():
+            R = R @ step
+        return np.rad2deg(np.arccos(np.clip(up(start) @ R @ up(end), -1., 1.)))
+
+    return dict(tilt_error_deg=error(0),
+                tilt_error_pre_hold_bias_deg=error(start[:, 2:5].mean(0)))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('capture', type=Path)
+    p.add_argument('--start', type=float, default=0, help='receipt seconds from first packet')
+    p.add_argument('--end', type=float, default=float('inf'), help='exclusive receipt seconds')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--hold', type=Path, help='Indoor15 profile for a known stationary window')
+    mode.add_argument('--tilt', type=Path, help='Indoor15 profile for motion with 3 s still ends')
+    p.add_argument('--publisher-gain', type=float, default=.9405)
+    args = p.parse_args()
+    with args.capture.open('rb') as stream:
+        s, events, totals = decode(stream)
+    print("Whole file", totals)
+    if len(s):
+        for event in fault_context(s, events):
+            print("Whole file fault", event)
+    if not len(s):
+        p.error("No complete sample")
+    t = (s[:, 0] - s[0, 0])*1e-9
+    window = s[(t >= args.start) & (t < args.end)]
+    report = summarize(window)
+    if args.hold or args.tilt:
+        import yaml
+        config = yaml.safe_load((args.hold or args.tilt).read_text())
+        profile = config['estimator']['visual_velocity_accel_calibration']
+        check = stationary if args.hold else tilt_check
+        report.update(check(window, profile['gain'], profile['offset_mps2'], args.publisher_gain))
+    for name, value in report.items():
+        print(name, np.round(value, 6))
+
+
+if __name__ == '__main__':
+    main()

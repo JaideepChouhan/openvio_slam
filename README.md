@@ -258,7 +258,8 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 Rest the robot on a stable surface facing a fixed, textured scene. Wait for
 the initialization message before driving. The default inertial window takes
 three seconds and the camera check adds at least half a second. See the
-[IMU calibration and startup experiments](IMU_CALIBRATION.md).
+[IMU calibration and startup experiments](IMU_CALIBRATION.md) and the
+[standalone Uno motion test and recovery results](IMU_ONLY.md).
 
 ```
 [rosbridge]         Rosbridge WebSocket server started on port 9090
