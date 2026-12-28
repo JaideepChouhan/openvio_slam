@@ -23,10 +23,10 @@ Before powering anything on, verify every item:
 ☐ Arduino UNO — robot_controller.ino firmware uploaded
 ☐ MPU-9250 or MPU-6500 breakout board
     ☐ VCC → Arduino 3.3V  (NOT 5V — will damage the chip)
-    ☐ GND → Arduino GND
+    ☐ GND → Arduino GND   (power return)
     ☐ SDA → Arduino A4
     ☐ SCL → Arduino A5
-    ☐ AD0 → Arduino GND   (sets I2C address to 0x68)
+    ☐ AD0 → Arduino GND   (separate fifth wire, selects I²C address 0x68)
 ☐ Cytron MDD20A motor driver
     ☐ VB+ and VB− → separate motor battery, matching polarity
     ☐ Signal GND → Arduino GND
@@ -48,7 +48,7 @@ Before powering anything on, verify every item:
 
 ### 1.2 Wiring overview
 
-![Robot wiring with the IMU on A4 and A5, M1 on the left and M2 on the right](docs/robot-wiring.png)
+![Five IMU leads to the Uno, including GND and AD0 separately grounded, with M1 on the left and M2 on the right](docs/robot-wiring.png)
 
 Disconnect USB and motor power before rewiring. Use the printed terminal
 names on the boards. The illustrations show logical connections, and

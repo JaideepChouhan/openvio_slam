@@ -1,7 +1,7 @@
 # Wiring check and repeat IMU benchmark · 28 December 2026
 
 We repeated the [standalone IMU experiment](IMU_ONLY.md) after checking
-the four individual jumper leads. The original run lost the stream
+four of the five IMU jumper leads. The original run lost the stream
 during hand movement. Before changing bus speed or firmware we tested
 whether securing the existing leads was enough.
 
@@ -191,8 +191,23 @@ in 66.49 s with zero firmware events and zero checksum failures. Its
 5–65 s window measured 99.61 Hz and an 11 ms maximum device interval
 despite one 56.29 ms laptop arrival interval. The reader was closed.
 
-The next controlled change is a known-good set of four short matching
-jumpers with the same routing and slack. Inspect both headers and
+## Follow-up check of the fifth wire
+
+The original inspection covered VCC, GND, SDA and SCL. It missed the
+separate AD0 jumper shown in the [corrected diagram](docs/robot-wiring.png).
+With all power disconnected, the operator traced AD0 to Uno GND and
+confirmed both ends felt firm with slack. Keep both ground leads in
+place. GND is the supply return and AD0 selects the address.
+
+The [Uno firmware](robot_controller/robot_controller.ino) uses 0x68.
+The [MPU-6500 specification, section 6.2](https://product.tdk.com/system/files/dam/doc/product/sensor/mortion-inertial/imu/data_sheet/mpu-6500-datasheet2.pdf#page=30)
+describes how AD0 low selects 0x68 and high selects 0x69. A change to
+0x69 could leave 0x68 unanswered. The previous captures did not probe
+0x69 or measure AD0 voltage. They cannot establish an address change
+or identify this jumper as the cause of the timeouts.
+
+For a full harness replacement use five short matching jumpers with
+the same routing and slack. Inspect both headers and
 solder joints with power removed. If faults persist, measure voltage
 at the IMU and observe SDA/SCL during a bench test before replacing the
 sensor. Keep motor power disabled. No queue, timing or estimator setting
