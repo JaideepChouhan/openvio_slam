@@ -39,3 +39,26 @@ def test_reject_invalid_match():
     for ts in (t[::-1], t+1):
         with pytest.raises(ValueError):
             errors(t, None, None, {'invalid': (ts, x)}, None, None)
+
+
+def test_motion_score_separates_pose_gain_twist_and_rotating_arm():
+    n = 61
+    t = 10**18 + np.arange(n)*50_000_000
+    gi = Rotation.from_euler('z', np.arange(n)*.04)
+    ic = Rotation.from_euler('x', .6)
+    arm = np.array([.1, 0., .05])
+    wc = gi*ic
+    p = np.zeros((n, 3))
+    p[:, 0] = np.arange(n)*.005
+    board = -wc.inv().apply(p+gi.apply(arm))
+    x = np.zeros((n, 16))
+    x[:, [7, 8, 9, 6]] = gi.as_quat()
+    x[:, :3] = p*.5
+    x[1:, 3] = .1
+    score = errors(t, wc, board, {'test': (t, x)}, ic, arm, motion=True)
+    m = score['traces']['test']['motion']
+    assert m['moving_windows'] == 4
+    assert m['pose']['gain'] == pytest.approx(.5)
+    assert m['pose']['rmse_mps'] == pytest.approx(.05)
+    assert m['twist']['gain'] == pytest.approx(1.)
+    assert m['twist']['rmse_mps'] < 1.e-12

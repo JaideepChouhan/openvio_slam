@@ -281,6 +281,7 @@ three seconds and the camera check adds at least half a second. See the
 ---
 
 ## Estimator performance
+[Indoor15 motion, scale and drift experiments](METRIC_MOTION.md)
 
 [Frame selection, optical flow and queue stress tests](FRAME_SELECTION.md)
 
