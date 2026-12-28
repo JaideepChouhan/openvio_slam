@@ -55,3 +55,49 @@ the [baseline report](IMU_ONLY.md).
 python3 tools/imu_report.py "$file" --start 5 --end 65 --hold config/indoor15.yaml
 python3 tools/imu_report.py "$file" --start 5 --end 305 --hold config/indoor15.yaml
 ```
+
+## Motion comparison — the fault remains
+
+The first secured capture closed after its 20-minute timer. It recorded
+119,097 valid samples over 1,195.50 s, no firmware events and only 10 or
+11 ms device intervals. A brief disturbance was visible, with only six
+samples above 10°/s. It was not a full motion test. Both movement repeats
+below used a fresh serial session without restarting between them.
+
+![Angular speed and missing data before and after securing the jumpers](docs/imu-wiring.png)
+
+| 47 s receipt window | Original 128–175 | Secured 1, 39–86 | Secured 2, 168–215 |
+|---|---:|---:|---:|
+| Valid samples | 3,563 | 4,682 | 4,593 |
+| Fault events | 10 | 0 | 1 |
+| Completed device gaps >15 ms | 9 | 0 | 1 |
+| Largest completed interval (ms) | 5,796 | 11 | 903 |
+| Laptop p99 / max (ms) | 10.68 / 5,795.63 | 10.66 / 39.58 | 10.57 / 902.97 |
+| Samples above 10°/s | 3,050 | 2,935 | 1,984 |
+| Angular speed p95 / max (°/s) | 137 / 205 | 86 / 143 | 101 / 153 |
+| Still streaming at end | No | Yes | Yes |
+
+The observed main movement spans were about 36 and 25 s respectively.
+The windows include rests and the motions were different. The table does
+not establish a percentage improvement. The second run failed even with
+a lower recorded peak speed than the original. Both runs together, plus
+the intervening holds and small movements, produced 21,572 valid samples
+over 217.43 s, one fault and zero failed serial checksums.
+
+At tick **182473** the sample transaction timed out (5). The identity
+probe then received an address NACK (2). FF bytes are unread fields.
+Valid samples bracketed the outage at ticks 182463 and 183366.
+The laptop saw 902.97 ms between the same packets. The last received
+angular speed was 21.91°/s. The stream recovered automatically. The
+timing and firmware record localize this outage to the sensor transaction
+path. There is no evidence here that a larger host queue would prevent it.
+
+The proposed three clean motion runs have **not passed**. We stopped
+this configuration after the second trial failed. Inspect the harness,
+power and bus with one change per repeat before trusting it for driving.
+
+```bash
+# Use the second secured capture, separately from the earlier rest file.
+python3 tools/imu_report.py "$repeat" --start 39 --end 86
+python3 tools/imu_report.py "$repeat" --start 168 --end 215
+```
