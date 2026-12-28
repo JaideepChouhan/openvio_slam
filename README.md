@@ -281,6 +281,12 @@ three seconds and the camera check adds at least half a second. See the
 ---
 
 ## Estimator performance
+[Live Indoor15 pipeline benchmark and sensor fault](LIVE_INDOOR15.md)
+
+On the December 28 retest the mounted phone delivered 15 FPS on the
+checkerboard. Whole-stack CPU averaged 1.30–1.46 laptop cores. A sensor
+bus timeout interrupted the room transition. Keep the 15 FPS ceiling
+while checking sensor reliability, latency and heading drift.
 [Indoor15 motion, scale and drift experiments](METRIC_MOTION.md)
 
 The experimental Indoor15 profile reuses gyro-compensated optical flow

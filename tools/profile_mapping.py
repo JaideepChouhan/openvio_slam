@@ -1,6 +1,8 @@
 """Measure VIO stages during benchmark_vio replay, with the live stack isolated.
 
 Pass the same arguments as tools/benchmark_vio.py. Run from the checkout root.
+Times are calling-thread CPU per method invocation. The selected methods do
+not nest. Camera transport, JPEG decoding and other ROS nodes are excluded.
 """
 from collections import defaultdict
 from functools import wraps
@@ -13,6 +15,10 @@ import time
 # benchmark_vio initializes the replay ROS domain and native worker limits.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import benchmark_vio
+from openvio_slam.estimator.metric_motion import MetricMotion
+from openvio_slam.estimator.msckf import MSCKF
+from openvio_slam.frontend.feature_manager import FeatureManager
+from openvio_slam.frontend.undistortion import PinholeCameraModel
 import numpy as np
 
 
@@ -23,8 +29,8 @@ def main():
     points = {}
     node = benchmark_vio.OpenVIOSLAMNode
 
-    def instrument(method):
-        original = getattr(node, method)
+    def instrument(owner, method):
+        original = getattr(owner, method)
 
         @wraps(original)
         def timed(self, *args, **kwargs):
@@ -37,14 +43,22 @@ def main():
                 points['candidates'] = points.get('candidates', 0) + len(args[0])
                 points['peak'] = max(points.get('peak', 0), self._map_pts_count)
             return result
-        setattr(node, method, timed)
+        setattr(owner, method, timed)
 
-    for method in ('_advance_to', '_track_features', '_extract_new_features',
-                   '_triangulate_and_store', '_publish_odometry'):
-        instrument(method)
+    for owner, methods in [
+        (node, ('_advance_to', '_track_features', '_observe_velocity',
+                '_extract_new_features', '_triangulate_and_store', '_publish_odometry')),
+        (PinholeCameraModel, ('undistort_image',)),
+        (FeatureManager, ('process_frame',)),
+        (MSCKF, ('update_with_features', 'augment_state')),
+        (MetricMotion, ('update', 'cameras')),
+    ]:
+        for method in methods:
+            instrument(owner, method)
     benchmark_vio.main()
     print(json.dumps(dict(points=points, stages={
-        k: dict(n=len(v), thread_cpu_s=sum(v)/1e9, p95_ms=np.percentile(v, 95)/1e6)
+        k: dict(n=len(v), thread_cpu_s=sum(v)/1e9, mean_ms=np.mean(v)/1e6,
+                p95_ms=np.percentile(v, 95)/1e6)
         for k, v in calls.items()})))
 
 
