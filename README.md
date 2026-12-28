@@ -259,7 +259,8 @@ Rest the robot on a stable surface facing a fixed, textured scene. Wait for
 the initialization message before driving. The default inertial window takes
 three seconds and the camera check adds at least half a second. See the
 [IMU calibration and startup experiments](IMU_CALIBRATION.md) and the
-[standalone Uno motion test and recovery results](IMU_ONLY.md).
+[standalone Uno motion test](IMU_ONLY.md). The
+[wiring follow-up](IMU_WIRING.md) compares the same rig after securing its leads.
 
 ```
 [rosbridge]         Rosbridge WebSocket server started on port 9090
