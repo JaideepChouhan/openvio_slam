@@ -101,3 +101,99 @@ power and bus with one change per repeat before trusting it for driving.
 python3 tools/imu_report.py "$repeat" --start 39 --end 86
 python3 tools/imu_report.py "$repeat" --start 168 --end 215
 ```
+
+## Bus clock experiment
+
+With no spare leads available, keep the secured harness and compare
+400 kHz with 100 kHz. Only the argument to `Wire.setClock` changed in
+the test sketch. The Uno still requests a sample every 10 ms, with a
+3,000 µs Wire timeout, the same motor interlock and the same retry logic.
+
+We read and verified a 32,768-byte local flash backup. A fresh 400 kHz
+build matched the installed application byte for byte. Both sketches
+passed the native MPU guard and recovery harnesses. Arduino AVR 1.8.7
+reported 10,708 bytes of program and 510 bytes of globals for both.
+Their program images differed in two bytes. After uploading the test
+build we verified all flash, including the unchanged bootloader and
+data beyond the application. No EEPROM write was requested.
+
+### Timing cost
+
+The first valid packet carried Uno tick 2971 ms on both 400 kHz boots
+and 4465 ms on the 100 kHz boot. That is **1.494 s more startup time**
+in this comparison. The boot procedure reads 1,000 gyro samples before
+streaming. Slower transfers cost time even when the steady 100 Hz rate
+fits. Boot ticks exclude bootloader time, and the measurement does not
+directly measure sensor latency. In the [loop](robot_controller/robot_controller.ino)
+the normal timestamp is taken before the read. A slower bus can change
+the delay to acquisition and packet delivery. Recheck camera–IMU timing
+before adopting a permanent bus change. The wire packet format and Pi
+processing code are unchanged. There was no Pi measurement here.
+
+### Results and decision
+
+| 100 kHz test | Rest 5–65 s | Motion 1, 171–218 s | Motion 2, 247–294 s |
+|---|---:|---:|---:|
+| Samples | 5,976 | 4,682 | 4,577 |
+| Firmware events | 0 | 0 | 1 |
+| Maximum Uno interval (ms) | 11 | 11 | 1,061 |
+| Laptop p99 / max (ms) | 10.54 / 18.72 | 10.55 / 18.50 | 10.78 / 1,060.92 |
+| Samples above 10°/s | 0 | 2,298 | 1,896 |
+| Angular speed p95 / peak (°/s) | 0.12 / 0.22 | 123 / 179 | 115 / 167 |
+
+These window times start at the first packet of the separate 100 kHz
+capture. The whole capture contained 29,663 data packets in 298.85 s
+and zero checksum failures. The main movement spans were about 29 and
+22 s. The rest window and first motion window both ran at 99.61 Hz.
+At tick 264139 both the initial transaction and the retry timed out
+(5 / 5). Ticks 264129 and 265190 bracket the gap. The last received
+speed was 13.74°/s. The stream recovered without intervention.
+
+Both speeds failed on the second motion trial. The smaller number
+of events than the original capture cannot establish a reliability
+improvement from these short, unmatched trials. The 100 kHz change
+also does not establish better accuracy. Comparing the initial and final
+three-second holds using `--tilt config/indoor15.yaml` gave a 5.17°
+discrepancy on the first 100 kHz movement versus 0.93° on the first
+secured 400 kHz movement. The motions differed. We excluded discontinuous
+runs from tilt integration.
+
+### A clue to check on the bench
+
+Mean firmware X specific force over the ten readings immediately
+before the secured 400 and 100 kHz gaps was −5.54 and −5.74 m/s²
+respectively. This prompted a retrospective check. Take the arithmetic
+mean of each sliding group of ten X readings wholly within each of the
+47 s motion windows. Exclude groups spanning a device interval over
+15 ms. Count a group when its mean is at or below −5 m/s².
+
+| Window | Matching / eligible groups |
+|---|---:|
+| Original | 41 / 3,475 |
+| Secured 400 kHz first | 0 / 4,673 |
+| Secured 400 kHz second | 9 / 4,575 |
+| Secured 100 kHz first | 0 / 4,673 |
+| Secured 100 kHz second | 45 / 4,559 |
+
+These groups overlap and the threshold was chosen after observing the
+faults. The 100 kHz second run also entered this range without another
+failure. None of the original nine completed gaps had a preceding
+ten-sample mean this low. Specific force includes gravity and translation.
+This provides a clue for checking harness movement and board support,
+not a trigger condition or a direction-dependent software fix.
+
+**Keep 400 kHz.** We restored the original application and verified
+all 32,768 flash bytes against the saved image. The 100 kHz build was
+experimental only. No backup or device-specific binary is published.
+
+After restoration the full rest recording yielded 6,624 valid samples
+in 66.49 s with zero firmware events and zero checksum failures. Its
+5–65 s window measured 99.61 Hz and an 11 ms maximum device interval
+despite one 56.29 ms laptop arrival interval. The reader was closed.
+
+The next controlled change is a known-good set of four short matching
+jumpers with the same routing and slack. Inspect both headers and
+solder joints with power removed. If faults persist, measure voltage
+at the IMU and observe SDA/SCL during a bench test before replacing the
+sensor. Keep motor power disabled. No queue, timing or estimator setting
+can supply samples missing from the controller.
