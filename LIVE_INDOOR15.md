@@ -134,3 +134,171 @@ and 141.94% lateral CPU. Lateral age p95 moved from 334 to 259 ms and
 the fraction of camera stamps without a pose from 2.18% to 0.76%.
 Different motion, competing workloads, capture lengths and clients make
 these live runs unsuitable for attributing a CPU saving to one change.
+
+## Accuracy on the live outputs
+
+Use the [motion audit](METRIC_MOTION.md) with one initial rigid
+alignment, no fitted scale and the rotating camera offset. The
+checkerboard was detected in 1,575 of 1,576 sideways images and all
+1,094 forward images. The table uses all live poses matched to a
+reference. The targets are at most 3 cm RMS, 3 cm final error and 2°
+attitude RMS. Neither movement passed all three.
+
+| Motion | Poses | Camera RMS | Final error | Attitude RMS | Pose / twist gain | Twist vector RMSE |
+|---|---:|---:|---:|---:|---:|---:|
+| Sideways | 1,561 | 3.59 cm | 4.43 cm | 1.98° | 0.975 / 0.992 | 1.65 cm/s |
+| Forward | 1,083 | 3.35 cm | 3.15 cm | 4.54° | 0.959 / 0.965 | 1.57 cm/s |
+
+Gain near one means estimated movement along the reference direction
+is close over the selected intervals. It does not ensure that errors
+cancel on the way back. In the unmeasured room, the end position was
+about 19 cm from the initial estimate. There were no marked endpoints,
+so actual return error is unknown.
+
+### Replaying exactly the same inputs
+
+The live estimator had already been running before each trigger. The
+offline estimator initialized independently inside each clip and used
+all eligible images. For fair version comparisons use the same 250 ms
+replay warmup and identical stamps in both replays and the live output.
+This changes the evaluation interval slightly from the full live table.
+The previous version is `d539697` and the current one is `1764d93`.
+
+![Camera position and attitude errors over the two test recordings](docs/indoor15-live.png)
+
+| Motion | Shared poses | Version | RMS / final position error | Attitude RMS |
+|---|---:|---|---:|---:|
+| Sideways | 1,505 | Previous replay | 10.37 / 13.31 cm | 8.83° |
+| | | Current replay | 5.94 / 8.36 cm | 6.12° |
+| | | Live | 3.66 / 4.43 cm | 2.02° |
+| Forward | 1,029 | Previous replay | 36.23 / 44.57 cm | 32.94° |
+| | | Current replay | 17.70 / 26.08 cm | 26.65° |
+| | | Live | 3.46 / 3.16 cm | 4.49° |
+
+**Frame selection changes the estimated gyro bias.** In a second current
+replay, remove only the camera stamps absent from live odometry within its
+span. The full IMU input is unchanged. Removing 12 images on the sideways
+run gave 1.69 cm position RMS and 4.92° attitude RMS. Removing 10 on the
+forward run gave 5.87 cm and 15.45°. This test reproduces image selection,
+not the entire live history. Intentional frame dropping is not a fix.
+
+During the final 15 s of the forward test, the robot was resting.
+Both replays had the same 1,494 physical gyro samples. Their mean Z
+rate was −0.065°/s. Check the filter bias against that measured rate.
+
+| Forward hold | Mean estimated body Z bias | Predicted world Z residual | Measured filter drift | Published drift |
+|---|---:|---:|---:|---:|
+| All eligible images | +0.551°/s | −0.618°/s | −0.617°/s | −0.617°/s |
+| Live image mask | −0.545°/s | +0.480°/s | +0.480°/s | +0.480°/s |
+| Actual live poses | Unavailable | Unavailable | Unavailable | +0.120°/s |
+
+The [hold audit](tools/hold_report.py) rotates the mean gyro minus
+mean estimated bias into the world frame at the start of the hold.
+It compares the Z component with the net rotation about world Z per
+second. The resulting residual predicts the replay drift within
+0.001°/s. This explains why heading keeps changing while position
+barely moves. It does not identify which earlier Kalman correction
+drove the bias. Live ROS odometry carries no filter bias or covariance
+for this comparison. Check the feature and zero-velocity bias
+corrections around the first divergence before tuning any thresholds.
+
+## Sparse map evidence
+
+Per-point depth is scored offline from admitted feature rays inside the
+reference board. Map admissions change with version and live queue
+pressure. A larger count can include multiple observations of the same
+surface. Live point counts above and replay depth results below measure
+different things.
+
+| Input | Replay admissions, old → new | Board rays, old → new | Median absolute depth error, old → new | New p90 | Reference depth |
+|---|---:|---:|---:|---:|---:|
+| Sideways | 477 → 1,264 | 172 → 437 | 16.17% → 2.68% | 11.84% | 0.606–0.653 m |
+| Forward | 319 → 547 | 93 → 164 | 19.92% → 8.26% | 11.29% | 0.375–0.639 m |
+| Room | 155 → 485 | No reference | — | — | — |
+
+The new room replay used metric flow for 434 of 972 initialized poses.
+At least 15 features were active in over 99% of initialized frames on
+all three replays. Good local depth can coexist with global orientation
+drift. Separate distance and multi-depth validation are still needed.
+
+## Where replay CPU time goes
+
+The [stage profiler](tools/profile_mapping.py) measures non-overlapping
+calling-thread CPU times. Divide each stage total by the count of
+processed images to amortize occasional work across all images. IMU
+advance includes propagation, zero-velocity work and inertial integration
+for the flow observer. Other time includes grayscale conversion, message
+handling, Python overhead and instrumentation.
+
+| CPU ms per processed image | Sideways | Forward | Room |
+|---|---:|---:|---:|
+| IMU advance | 3.87 | 3.42 | 3.78 |
+| Undistortion | 1.70 | 1.71 | 1.72 |
+| KLT tracking | 1.56 | 1.59 | 1.74 |
+| New feature extraction | 1.32 | 1.31 | 0.91 |
+| Visual velocity observation | 0.39 | 0.39 | 0.40 |
+| Feature lifecycle | 0.52 | 0.54 | 0.59 |
+| MSCKF visual updates | 0.72 | 0.79 | 0.79 |
+| Clone augmentation | 0.23 | 0.23 | 0.24 |
+| Metric motion and map window | 0.14 | 0.16 | 0.16 |
+| Sparse triangulation | 0.17 | 0.19 | 0.18 |
+| Odometry, path and TF publication | 0.26 | 0.26 | 0.30 |
+
+A separate repeat without stage timers produced identical saved arrays
+on every recording. The table below compares uninstrumented sequential
+replays. Each is one timing observation per version. CPU includes the
+replay process during event handling. Bag loading, JPEG transport,
+the dashboard, live scheduling and queue pressure are excluded.
+
+| Input | Replay CPU, previous → current | Image wall p95, previous → current |
+|---|---:|---:|
+| Sideways | 14.97% → 16.44% | 16.80 → 18.94 ms |
+| Forward | 15.35% → 15.29% | 18.13 → 18.04 ms |
+| Room | 14.91% → 15.99% | 16.80 → 19.03 ms |
+
+**Pi decision — stay at 15 FPS.** Offline image p95 passes 50 ms, yet
+live tail latency, pose accuracy and uninterrupted sensing still fail.
+The largest process is VIO. The dashboard and serial publisher together
+used about as much CPU as VIO. A sparse map costs little in the measured
+replay. Cutting map points first would miss these larger costs. Measure
+the same workload on the Pi before changing the feature budget. This
+laptop result cannot predict Pi thermals or sustained capacity.
+
+### Repeat the checks
+
+Follow [the live launch instructions](INDOOR15.md#reproduction) with
+the hardware secured and motor power disabled. Keep the live dashboard
+client count and recorder load in the test notes. Use the measured rig
+and a confirmed stationary interval at the end. A bag for pose scoring
+needs the original images, CameraInfo, IMU and live odometry. Preserve
+the compressed stream for latency diagnosis. Use a new output directory
+for each run. From the checkout root, source ROS and the workspace.
+Set `BAG` and `OUT` to absolute local paths.
+
+```bash
+export ROS_LOCALHOST_ONLY=1 OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=0
+python3 tools/profile_pipeline.py --seconds 60 --interval 2 --odom
+
+# After the live capture
+export ROS_DOMAIN_ID=91
+mkdir -p "$OUT"
+rig=config/uno_phone_rig.yaml
+args=("$BAG" --warmup-ms 250 --slam-yaml config/indoor15.yaml --rig-yaml "$rig" --trace-map)
+python3 tools/live_trace.py "$BAG" "$rig" "$OUT/live.npz"
+python3 tools/profile_mapping.py "${args[@]}" "$OUT/profile.npz"
+python3 tools/benchmark_vio.py "${args[@]}" "$OUT/full.npz" --reference "$OUT/profile.npz"
+python3 tools/benchmark_vio.py "${args[@]}" "$OUT/masked.npz" --live-mask "$OUT/live.npz"
+python3 tools/hold_report.py "$BAG" "$rig" "$OUT"/{full,masked,live}.npz --seconds 15
+
+# Checkerboard recordings only
+python3 tools/calibrate_rig.py extract "$BAG" "$OUT/board.npz" --square-mm 23
+python3 tools/metric_drift.py "$OUT/board.npz" "$rig" "$OUT/live.npz" --bag "$BAG" --motion
+python3 tools/metric_drift.py "$OUT/board.npz" "$rig" "$OUT"/{full,masked,live}.npz --bag "$BAG" --motion
+python3 tools/indoor_report.py "$OUT/full.npz" --cache "$OUT/board.npz" --bag "$BAG"
+```
+
+For the version comparison run the full replay in a separate clean
+`d539697` checkout with its own profile and no reference argument.
+Use that output instead of the masked trace in the shared-stamp
+comparison. Offline verification passed 222 Python tests and the phone
+scheduler JavaScript test. The direct serial protocol test was excluded.
