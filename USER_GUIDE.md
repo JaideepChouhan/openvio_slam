@@ -28,12 +28,12 @@ Before powering anything on, verify every item:
     ☐ SCL → Arduino A5
     ☐ AD0 → Arduino GND   (sets I2C address to 0x68)
 ☐ Cytron MDD20A motor driver
-    ☐ VM+/VM- → motor battery (7–30V, separate from Pi power)
-    ☐ VCC/GND  → Arduino 5V / GND
-    ☐ AN1/AIN1 → Arduino pins 6, 7  (right motor: PWM, DIR)
-    ☐ AN2/AIN2 → Arduino pins 5, 4  (left  motor: PWM, DIR)
-    ☐ AOUT1 → left  motor terminals
-    ☐ AOUT2 → right motor terminals
+    ☐ VB+ and VB− → separate motor battery, matching polarity
+    ☐ Signal GND → Arduino GND
+    ☐ PWM1 → D5 and DIR1 → D4, left track
+    ☐ PWM2 → D6 and DIR2 → D7, right track
+    ☐ M1A and M1B → left motor
+    ☐ M2A and M2B → right motor
 ☐ USB cable: Arduino → Raspberry Pi (appears as /dev/ttyUSB0 or /dev/ttyACM0)
 ☐ Android phone
     ☐ Mounted in LANDSCAPE orientation on robot
@@ -48,29 +48,16 @@ Before powering anything on, verify every item:
 
 ### 1.2 Wiring overview
 
-```
-Raspberry Pi 5                   Arduino UNO
-┌──────────────┐  USB-B cable   ┌──────────────────────────────┐
-│ /dev/ttyUSB0 │◄──────────────►│ Serial0 (D0/D1)              │
-└──────────────┘                │                              │
-                                │  A4 (SDA) ─────┐            │
-                                │  A5 (SCL) ─────┤  MPU-9250  │
-                                │  3.3V ─────────┤  breakout  │
-                                │  GND  ─────────┘            │
-                                │                              │
-                                │  D5~ ──► Cytron AN2 (L-PWM) │
-                                │  D4  ──► Cytron AIN2 (L-DIR) │
-                                │  D6~ ──► Cytron AN1 (R-PWM) │
-                                │  D7  ──► Cytron AIN1 (R-DIR) │
-                                └──────────────────────────────┘
+![Robot wiring with the IMU on A4 and A5, M1 on the left and M2 on the right](docs/robot-wiring.png)
 
-Cytron MDD20A
-┌──────────────────────────────────────────────────┐
-│  VM+ / VM- ──────────────────────► Motor battery │
-│  AOUT1+/AOUT1- ──────────────────► Left  motor  │
-│  AOUT2+/AOUT2- ──────────────────► Right motor  │
-└──────────────────────────────────────────────────┘
-```
+Disconnect USB and motor power before rewiring. Use the printed terminal
+names on the boards. The illustrations show logical connections, and
+the physical layout can vary. The [Uno sketch](robot_controller/robot_controller.ino)
+defines the PWM and direction pins. This rig uses M1 for the left track
+and M2 for the right. Check the [Cytron MDD20A datasheet, figures 1 and 3](https://cdn.robotshop.com/media/c/cyt/rb-cyt-287/pdf/cytron-20a-6v-30v-dual-dc-motor-driver-datasheet.pdf)
+for the signal ground, motor outputs and battery polarity. The driver
+control header takes four control signals and ground. Leave the Uno
+5 V output disconnected from that header.
 
 ### 1.3 IMU mounting orientation
 

@@ -73,45 +73,19 @@ Both constraints are specific to ground robots. The test platform is built to ex
 
 ## System architecture
 
-```
-Phone (WiFi) ─────────────────────────────────────────► Raspberry Pi 5
-  Chrome browser                                                │
-  ├─ JPEG frames @ 10 fps ─► rosbridge:9090 ─► slam_bridge_node│
-  └─ Phone IMU  DISABLED  (publish_imu: False)                  │
-                                                                │
-Arduino UNO ──── USB serial 115200 baud ───────────────────────┐│
-  MPU-9250 sends 43-byte binary packets @ 100 Hz:              ││
-  [AA][55][ts:4][gx:4][gy:4][gz:4]                             ▼│
-  [ax:4][ay:4][az:4][mx:4][my:4][mz:4][chk:1]       imu_publisher_node
-  Receives ASCII text: "M <L> <R>\n"  or  "CAL\n"    ├─ /imu        (100 Hz)
-                                                      ├─ /imu/mag    (100 Hz)
-                                                      └─ /robot_control  ◄──┐
-                                                                            │
-                                          /image, /camera_info              │
-                                          /imu,   /imu/mag                  │
-                                                  │                         │
-                                                  ▼                         │
-                                       openvio_slam_node                    │
-                                       ├─ ORB + KLT visual frontend         │
-                                       ├─ MSCKF state estimator             │
-                                       ├─ IMU pre-integration (RK4)         │
-                                       ├─ ZUPT + planar constraints         │
-                                       ├─ DLT triangulation                 │
-                                       └─ BoW loop closure                  │
-                                                  │                         │
-                                     /odom  /tf  /openvio/map_points        │
-                                                  │                         │
-                                                  ▼                         │
-                                       web_controller_node                  │
-                                       ├─ HTTP  :8080  (browser UI)         │
-                                       └─ WS    :8765  (telemetry bridge)   │
-                                                  │                         │
-                                       Laptop browser ───────────────────────┘
-                                       ├─ Camera feed + tilt-compensated compass
-                                       ├─ Gyro / Accel / Mag live charts
-                                       ├─ Odometry readout + trajectory map
-                                       └─ Keyboard / joystick drive control
-```
+![Indoor15 data flow from phone images and Uno IMU samples through MSCKF and local motion estimation to odometry and sparse map points](docs/vio-architecture.png)
+
+The [Indoor15 profile](config/indoor15.yaml) targets 15 FPS. The
+[live benchmark](LIVE_INDOOR15.md) ran on a laptop. Raspberry Pi 5 is
+the deployment target. The sparse point cloud is a local display map.
+Loop closure, global mapping and autonomous navigation are outside this
+live path.
+
+The browser dashboard forwards manual commands on `/robot_control` to
+`imu_publisher_node`, which shares the Uno's USB connection with IMU
+telemetry. See the [robot wiring diagram](docs/robot-wiring.png) and
+[pin checklist](USER_GUIDE.md#11-component-checklist). Keep motor power
+off during [IMU fault testing](IMU_WIRING.md).
 
 > **Critical:** `openvio_slam_node` subscribes to `/imu`. This name is fixed — do not rename it. The phone IMU is disabled at the bridge (`publish_imu: False`). `imu_publisher_node` is the sole serial port owner and sole `/imu` publisher.
 
