@@ -130,6 +130,7 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
 
     msckf = instrument(node._msckf)
     velocities = []
+    filter_states, metric_active = [], []
     timeline = getattr(node, "_timeline", None)
     if hasattr(node, "_camera_offset_ns"):
         from openvio_slam.imu.timeline import camera_stamp
@@ -208,7 +209,14 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
                 s = msckf.state
                 stamps.append(t)
                 image_ns.append(original_ns)
-                states.append(np.concatenate((s.p_GI, s.v_GI, s.q_GI, s.b_g, s.b_a)))
+                raw = np.concatenate((s.p_GI, s.v_GI, s.q_GI, s.b_g, s.b_a))
+                motion = getattr(node, '_motion', None)
+                if getattr(node, '_metric_motion', False):
+                    filter_states.append(raw.copy())
+                    metric_active.append(motion is not None and motion.active)
+                    if motion is not None:
+                        raw[:3], raw[3:6], raw[6:10] = motion.position, motion.velocity, motion.quaternion
+                states.append(raw)
         times[topic].append(1000 * (time.perf_counter() - tick))
     if live_stamps is not None and not matched:
         raise ValueError("No matching live pose stamps for this replay")
@@ -228,6 +236,9 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
         raise RuntimeError("No initialized trajectory or feature candidates")
     data = dict(stamps=np.array(stamps), image_ns=np.array(image_ns), states=np.array(states),
                 decisions=np.array(decisions), covariance=msckf.state.P)
+    if filter_states:
+        # covariance and update decisions still belong to the unmodified filter.
+        data.update(filter_states=np.asarray(filter_states), metric_active=np.asarray(metric_active))
     if getattr(node, '_velocity_pub', None) is not None:
         data.update(
             velocity_ns=np.array([[s.start_ns, s.end_ns] for s in velocities],

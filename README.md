@@ -283,6 +283,13 @@ three seconds and the camera check adds at least half a second. See the
 ## Estimator performance
 [Indoor15 motion, scale and drift experiments](METRIC_MOTION.md)
 
+The experimental Indoor15 profile reuses gyro-compensated optical flow
+for short-range odometry and local map geometry. On the native 15 FPS
+recording, camera position RMS fell from 7.16 to 1.50 cm. Two additional
+recordings still miss the pose targets. Heading drift, independent room
+scale and Raspberry Pi timing remain open. The standard profile retains
+MSCKF odometry.
+
 [Frame selection, optical flow and queue stress tests](FRAME_SELECTION.md)
 
 Indoor15 now anchors its sampling schedule to the IMU clock and gives

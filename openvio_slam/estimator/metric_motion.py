@@ -1,0 +1,121 @@
+"""Causal short-range odometry output. Never a second Kalman measurement."""
+from collections import deque
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from ..utils.quaternion import rot_to_quat
+
+
+@dataclass
+class _View:
+    frame_id: int
+    R_GC: np.ndarray
+    p_GC: np.ndarray
+
+
+class MetricMotion:
+    """Track camera displacement in units of the observer's reference depth.
+
+    Use filter attitude and fallback increments. A short local window allows
+    display triangulation without feeding the same pixels back to the filter.
+    """
+
+    def __init__(self, state, observer, limits, ns):
+        self.observer = observer
+        self.limits = limits
+        self.window = deque(maxlen=state.max_window)
+        self.origin_R = state.R_GI
+        self.rotation = self.origin_R
+        self.quaternion = state.q_GI.copy()
+        self.ns = ns
+        self.position = state.p_GI.copy()
+        self.velocity = state.v_GI.copy()
+        self.raw = self.position.copy()
+        self.started = self.active = False
+        self.scale = None
+        self._anchor(self.origin_R, ns)
+
+    def _anchor(self, R, ns):
+        self.start_ns = ns
+        self.center = self.position + R @ self.observer.arm
+        self.displacement = np.zeros(3)
+        self.axis_error = self._axis_error(R)
+
+    def _axis_error(self, R):
+        # A rotation discrepancy masquerades as displacement of a static
+        # point on the optical axis. Split it equally between the two
+        # attitude estimates as a heuristic, without claiming independence.
+        o = self.observer
+        return .5 * o.relative_depth * ((self.origin_R @ o.R - R) @ o.ic[:, 2])
+
+    def update(self, ns, state, sample):
+        o = self.observer
+        R = state.R_GI
+        dt = (ns-self.ns)*1.e-9
+        self.ns = ns
+        was_active = self.active
+        if o.step is None or o.conflicts >= 2 or not o.fit or ns-o.fit[-1][0] > o.FIT_NS:
+            self.scale = None
+        elif sample is not None:
+            self.scale = sample.depth_m / o.relative_depth
+        elif o.start_ns == ns:
+            # A completed block explicitly failed the fit quality test.
+            self.scale = None
+        if o.step is not None:
+            step = self.origin_R @ o.step
+            self.displacement += step
+        # Mapping's near cutoff is a point-admission rule. Do not switch
+        # odometry sources each time a surface crosses that boundary.
+        self.active = (self.scale is not None and
+                       .1 < self.scale*o.relative_depth <= self.limits.max_depth_m)
+        # Temper filter corrections with a bounded fraction of the original
+        # gyro solution. These attitudes are correlated, so this is an
+        # output heuristic only. Keep it continuous through scale expiry.
+        if self.active or self.started:
+            self.started = True
+            angle = cv2.Rodrigues(R.T @ self.origin_R @ o.R)[0]
+            weight = min(1./3., np.deg2rad(2.)/max(np.linalg.norm(angle), 1.e-12))
+            R = R @ cv2.Rodrigues(weight*angle)[0]
+        self.rotation = R
+        self.quaternion = rot_to_quat(R)
+        if self.active:
+            target = self.center + self.scale * (
+                self.displacement + self._axis_error(R) - self.axis_error) - R @ o.arm
+            # Bound the speed of scale/attitude corrections. Never snap to
+            # the first fit or treat alignment corrections as physical twist.
+            delta = (R @ o.R.T) @ (self.scale*o.step - o.lever_step)
+            correction = target - self.position - delta
+            gain = min(1., dt/.5, .05*dt/max(np.linalg.norm(correction), 1.e-12))
+            self.position += delta + gain*correction
+            self.velocity = delta/dt
+        else:
+            self.position += state.p_GI - self.raw
+            self.velocity = state.v_GI.copy()
+        self.raw = state.p_GI.copy()
+        if (o.step is None or (was_active and not self.active) or o.conflicts >= 2 or
+                (not self.active and ns-self.start_ns >= o.FIT_NS) or
+                self.displacement @ self.displacement > 1.):
+            self._anchor(R, ns)
+        if was_active != self.active:
+            self.window.clear()
+        if self.active:
+            # Local gyro poses and unscaled centers, bounded by clone count.
+            center = self.window[-1].p_GC + o.step if self.window else np.zeros(3)
+            self.window.append(_View(state.camera_window[-1].frame_id, o.R @ o.ic, center))
+
+    def cameras(self, state):
+        """Anchor all views to the current camera using one consistent scale."""
+        if not self.active:
+            if not self.started:
+                return list(state.camera_window)
+            align = self.rotation @ state.R_GI.T
+            return [_View(c.frame_id, align @ c.R_GC, self.position + align @ (c.p_GC-self.raw))
+                    for c in state.camera_window]
+        R = self.rotation
+        align = R @ self.observer.R.T
+        center = self.position + R @ self.observer.arm
+        last = self.window[-1].p_GC
+        return [_View(c.frame_id, align @ c.R_GC, center + self.scale*(align @ (c.p_GC-last)))
+                for c in self.window]

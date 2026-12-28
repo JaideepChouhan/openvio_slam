@@ -17,7 +17,7 @@ def test_both_odometry_publishers_rotate_velocity_into_base_link():
     s.q_GI = np.array([1., 0., 0., 1.])/np.sqrt(2)
     s.v_GI = np.array([0., 2., -.3])
     s.p_GI = np.array([.2, .6, 1.])
-    node = Mock(_msckf=SimpleNamespace(state=s), _path=Path(), _max_path_len=500)
+    node = Mock(_motion=None, _msckf=SimpleNamespace(state=s), _path=Path(), _max_path_len=500)
     node._pub_path.get_subscription_count.return_value = 0
     OpenVIOSLAMNode._publish_odometry(node, Time())
     OdometryPublisher.publish(node, Time(), s.q_GI, s.p_GI, s.v_GI, s.P)

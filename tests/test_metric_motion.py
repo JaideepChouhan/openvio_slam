@@ -1,0 +1,145 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from openvio_slam.estimator.metric_motion import MetricMotion
+from openvio_slam.estimator.state import VIOState
+from openvio_slam.estimator.visual_velocity import VisualVelocity
+
+
+def rig(arm=(0., 0., 0.)):
+    s = VIOState(max_window_size=4)
+    o = VisualVelocity(np.eye(3), np.array(arm), np.zeros(3), startup_s=.3)
+    m = MetricMotion(s, o, SimpleNamespace(max_depth_m=1.5), 0)
+    return m, s, o
+
+
+def frame(m, s, o, step, depth=None):
+    ns = m.ns + 50_000_000
+    s.augment_with_camera(ns, o.ic, o.arm)
+    o.step = step
+    if o.lever_step is None:
+        o.lever_step = np.zeros(3)
+    if depth is not None:
+        o.fit.append((ns, 1., 1., 1.))
+    m.update(ns, s, None if depth is None else SimpleNamespace(depth_m=depth))
+
+
+def test_bootstrap_limits_correction_and_keeps_filter_and_twist_separate():
+    m, s, o = rig()
+    for _ in range(10):
+        frame(m, s, o, np.array([.01, 0., 0.]))
+    assert not m.active
+    frame(m, s, o, np.zeros(3), .6)
+    assert m.active
+    assert m.position[0] == pytest.approx(.05*.05)
+    np.testing.assert_array_equal(m.velocity, np.zeros(3))
+    np.testing.assert_array_equal(s.p_GI, np.zeros(3))
+    np.testing.assert_array_equal(s.v_GI, np.zeros(3))
+    np.testing.assert_array_equal(s.camera_window[-1].p_GC, np.zeros(3))
+    assert len(m.cameras(s)) == 1
+
+
+def test_local_map_uses_one_scale_and_bounded_history_then_falls_back_by_increment():
+    m, s, o = rig()
+    for _ in range(8):
+        frame(m, s, o, np.array([.01, 0., 0.]), .6)
+    frame(m, s, o, np.array([.01, 0., 0.]), .3)
+    assert m.active  # Mapping's 35 cm near cutoff does not discard motion.
+    views = m.cameras(s)
+    assert len(views) == 4
+    np.testing.assert_allclose(np.diff([v.p_GC[0] for v in views]), .003)
+    np.testing.assert_allclose(views[-1].p_GC, m.position)
+    np.testing.assert_allclose(m.velocity, [.06, 0., 0.])
+    last = m.position.copy()
+    s.p_GI[0] += .025
+    frame(m, s, o, None)
+    assert not m.active and not m.window
+    np.testing.assert_allclose(m.position, last+[.025, 0., 0.])
+    np.testing.assert_allclose(m.cameras(s)[-1].p_GC, m.position)
+    frame(m, s, o, np.zeros(3))
+    assert not m.active
+
+
+def test_rotating_lever_arm_does_not_create_body_translation():
+    m, s, o = rig((.1, 0., .1))
+    turn = Rotation.from_euler('y', .05)
+    o.R = turn.as_matrix()
+    s.q_GI = turn.as_quat()[[3, 0, 1, 2]]
+    o.lever_step = o.R @ o.arm - o.arm
+    frame(m, s, o, o.lever_step/.6, .6)
+    np.testing.assert_allclose(m.position, 0., atol=1e-12)
+    np.testing.assert_allclose(m.velocity, 0., atol=1e-12)
+    np.testing.assert_allclose(m.cameras(s)[-1].p_GC, o.R @ o.arm)
+
+
+def test_out_of_range_conflict_expiry_and_bounded_attitude():
+    m, s, o = rig()
+    o.R = Rotation.from_euler('z', 15., degrees=True).as_matrix()
+    frame(m, s, o, np.zeros(3), 2.)
+    assert not m.active
+    np.testing.assert_array_equal(m.rotation, np.eye(3))
+    frame(m, s, o, np.zeros(3), .6)
+    assert np.rad2deg(Rotation.from_matrix(m.rotation).magnitude()) == pytest.approx(2.)
+    o.conflicts = 2
+    frame(m, s, o, np.zeros(3))
+    assert not m.active
+    o.conflicts = 0
+    frame(m, s, o, np.zeros(3), .6)
+    assert m.active
+    o.fit[-1] = (m.ns-o.FIT_NS, 1., 1., 1.)
+    frame(m, s, o, np.zeros(3))
+    assert not m.active
+
+
+def test_startup_windows_expand_only_after_valid_scale_and_clear_missing_steps():
+    with pytest.raises(ValueError):
+        VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3), startup_s=.9)
+    _, _, o = rig()
+    pts = np.array([(x, y) for x in [-.3, -.1, .1, .3] for y in [-.2, 0., .2]])
+    o.observe(0, pts, pts)
+    v = 0.
+    previous = None
+    samples = []
+    for i in range(1, 101):
+        a = .5*np.sin(i*.26)
+        mean = a if previous is None else .5*(a+previous)
+        dx = (v+.025*mean)*.05
+        v += .05*mean
+        previous = a
+        o.integrate(np.zeros(3), np.array([a, 0., 9.81]), .05)
+        sample = o.observe(i*50_000_000, pts, pts-[dx/.6, 0.])
+        if sample:
+            samples.append(sample)
+    assert len(samples) > 2
+    assert samples[0].end_ns-samples[0].start_ns == 300_000_000
+    assert samples[1].end_ns-samples[1].start_ns == 700_000_000
+    np.testing.assert_allclose([s.depth_m for s in samples], .6, atol=1.e-10)
+    o.observe(6_000_000_000, pts, pts)
+    assert o.step is None and o.lever_step is None and not o.fit
+
+
+def test_ros_uses_output_pose_for_odometry_path_tf_and_body_twist():
+    pytest.importorskip('rclpy')
+    from unittest.mock import Mock
+    from builtin_interfaces.msg import Time
+    from nav_msgs.msg import Path
+    from openvio_slam.ros.vio_node import OpenVIOSLAMNode
+
+    m, s, o = rig()
+    o.R = Rotation.from_euler('z', .1).as_matrix()
+    frame(m, s, o, np.array([.01, .02, 0.]), .6)
+    node = Mock(_motion=m, _msckf=SimpleNamespace(state=s), _path=Path())
+    node._pub_path.get_subscription_count.return_value = 1
+    OpenVIOSLAMNode._publish_odometry(node, Time())
+    odom = node._pub_odom.publish.call_args.args[0]
+    tf = node._tf_broadcaster.sendTransform.call_args.args[0].transform
+    assert node._path.poses[-1].pose == odom.pose.pose
+    assert tf.rotation == odom.pose.pose.orientation
+    pos = odom.pose.pose.position
+    np.testing.assert_allclose([pos.x, pos.y, pos.z], m.position)
+    np.testing.assert_allclose([tf.translation.x, tf.translation.y, tf.translation.z], m.position)
+    v = odom.twist.twist.linear
+    np.testing.assert_allclose([v.x, v.y, v.z], m.rotation.T @ m.velocity)

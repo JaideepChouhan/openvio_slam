@@ -49,7 +49,8 @@ def motion_support(time, windows, stamps, position):
 def score(trace, stamps, wc, board, ic, arm):
     """Align by original camera timestamp. Never rescale or extrapolate."""
     windows = trace['velocity_ns']
-    time, states = trace['image_ns'], trace['states']
+    time = trace['image_ns']
+    states = trace['filter_states'] if 'filter_states' in trace else trace['states']
     if (len(time) < 2 or np.any(np.diff(time) <= 0) or np.any(np.diff(stamps) <= 0)
             or np.any(windows[:, 0] < time[0]) or np.any(windows[:, 1] > time[-1])
             or np.any(windows[:, 0] >= windows[:, 1])
@@ -101,6 +102,8 @@ def paired_windows(a, b):
     for trace in (a, b):
         keep = np.array([tuple(row) in common for row in trace['velocity_ns']], dtype=bool)
         result = {key: trace[key] for key in ('states', 'image_ns')}
+        if 'filter_states' in trace:
+            result['filter_states'] = trace['filter_states']
         for key in ('velocity_ns', 'visual_mps', 'depth_m'):
             result[key] = trace[key][keep]
         yield result

@@ -62,19 +62,25 @@ class _Block:
 class VisualVelocity:
     """Accumulate disjoint blocks. All times are IMU times."""
 
+    FIT_NS = 15_000_000_000
     PAIR_NS = 120_000_000
     MAX_PAIR_NS = 300_000_000
 
-    def __init__(self, R_IC, p_IC, gyro_bias, *, block_s=.7, calibration=None):
+    def __init__(self, R_IC, p_IC, gyro_bias, *, block_s=.7, calibration=None, startup_s=None):
         if not .25 <= block_s <= 2.:
             raise ValueError("Expected block duration between 0.25 and 2 s")
         self.block_ns = round(block_s*1e9)
+        if startup_s is not None and not .25 <= startup_s <= block_s:
+            raise ValueError("Expected startup duration between 0.25 s and block duration")
+        self.startup_ns = round(startup_s*1e9) if startup_s else self.block_ns
         self.calibration = calibration
         self.ic = R_IC
         self.arm = p_IC
         self.bias = gyro_bias.copy()
         self.R = np.eye(3)
         self.last_R = self.R
+        self.has_scale = False
+        self.step = self.lever_step = None
         self.last_ns = None
         self.relative_depth = 1.
         self.blocks = deque(maxlen=3)
@@ -109,6 +115,7 @@ class VisualVelocity:
         """Consume every frame, including empty pairs, in normalized coordinates."""
         last, self.last_ns = self.last_ns, ns
         old, self.last_R = self.last_R, self.R
+        self.step = self.lever_step = None
         d = None
         # IMU timeline restarts on physical gaps. Additionally require the
         # integrated interval to end exactly at this image, including splits.
@@ -129,7 +136,8 @@ class VisualVelocity:
         # d is normalized by the current scene depth Z_k. Keep every
         # displacement in units of a common unknown Z_0. For a dominant
         # front-facing surface, Z_(k+1) / Z_k is approximately 1 - d_z.
-        self.disp += old @ self.ic @ d * self.relative_depth
+        step = old @ self.ic @ d * self.relative_depth
+        self.disp += step
         self.relative_depth *= 1.-d[2]
         # Avoid integrating expansion errors indefinitely across scene changes.
         if not .2 <= self.relative_depth <= 5.:
@@ -139,14 +147,20 @@ class VisualVelocity:
             self.fit.clear()
             self._begin(ns)
             return None
-        if ns-self.start_ns < self.block_ns:
+        self.step = step
+        self.lever_step = (self.R-old) @ self.arm
+        duration = self.block_ns if self.has_scale else self.startup_ns
+        if ns-self.start_ns < duration:
             return None
         start, dt = self.start_ns, self.elapsed
         lever = (self.R-self.start_R) @ self.arm / dt
         block = _Block(dt, self.disp/dt, lever, self.dv, self.dp/dt)
         self.blocks.append(block)
         self._begin(ns)
-        return self._estimate(start, ns, block)
+        sample = self._estimate(start, ns, block)
+        if sample is not None:
+            self.has_scale = True
+        return sample
 
     def _estimate(self, start, ns, block):
         def change(a, b):
@@ -170,7 +184,7 @@ class VisualVelocity:
                     self.conflicts += 1
                     if self.conflicts >= 3:
                         self.fit.clear()
-        while self.fit and ns-self.fit[0][0] > 15_000_000_000:
+        while self.fit and ns-self.fit[0][0] > self.FIT_NS:
             self.fit.popleft()
         if len(self.fit) < 2 or self.conflicts >= 2:
             return None

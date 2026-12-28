@@ -31,13 +31,16 @@ estimator:
     - 0.1488448930706414
     - 0.05936365007298588
     - 0.6914856321148958
+  # Experimental near-field output. See METRIC_MOTION.md for fallback and limits.
+  visual_velocity_startup_s: 0.3
   visual_velocity_block_s: 0.7
+  metric_motion: true
   window_size: 12
 imu:
   accel_bias_walk: 0.001
   accel_calibration: null
   accel_noise: 0.085
-  force_at_endpoint: false
+  force_at_endpoint: true  # IMU timeline supplies right-endpoint samples
   frame_id: imu_link
   gravity: 9.81
   gyro_bias_walk: 0.0001

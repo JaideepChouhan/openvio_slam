@@ -39,6 +39,7 @@ from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
 from openvio_slam.imu.accel import AccelCalibration
 from openvio_slam.estimator.visual_velocity import VisualVelocity
+from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
@@ -80,6 +81,7 @@ class OpenVIOSLAMNode(Node):
         self._feature_mgr = None
         self._msckf = None
         self._velocity_observer = self._visual_sample = None
+        self._motion = None
         self._retired_pts = None
         self._velocity_pub = None
         self._initializer = VIOInitializer(config['init'])
@@ -214,9 +216,17 @@ class OpenVIOSLAMNode(Node):
         if local is not None and profile is not None:
             raise ValueError('Choose either global or observer-only accelerometer calibration')
         self._velocity_calibration = None if local is None else AccelCalibration(local)
+        self._metric_motion = es.get('metric_motion', False)
+        if type(self._metric_motion) is not bool or (self._metric_motion and
+                (es.get('visual_velocity') is not True or not self._map_limits)):
+            raise ValueError('metric_motion requires visual_velocity and map admission limits')
         self._velocity_block_s = float(es.get('visual_velocity_block_s', .7))
         if not .25 <= self._velocity_block_s <= 2.:
             raise ValueError('Invalid visual_velocity_block_s')
+        self._startup_s = es.get('visual_velocity_startup_s')
+        if self._startup_s is not None and (type(self._startup_s) not in (int, float) or
+                                             not .25 <= self._startup_s <= self._velocity_block_s):
+            raise ValueError('Invalid visual_velocity_startup_s')
         return {
             'frontend': {
                 'n_features':     fe.get('n_features', self.get_parameter('n_features').value),
@@ -397,6 +407,7 @@ class OpenVIOSLAMNode(Node):
         self._prev_img = self._prev_kps = None
         self._anchor_generation = None
         self._velocity_observer = self._visual_sample = None
+        self._motion = None
         self._retired_pts = None
         self._initializer = VIOInitializer(self._config['init'])
         self._zupt = ZUPTDetector(self._config['constraints'])
@@ -549,7 +560,12 @@ class OpenVIOSLAMNode(Node):
             self._msckf.augment_state(self._frame_id)
 
             # Copy camera window for thread‑safe triangulation
-            cam_window = list(self._msckf.state.camera_window)
+            if self._motion is not None:
+                self._motion.update(stamp.sec*10**9 + stamp.nanosec, self._msckf.state,
+                                    self._visual_sample)
+                cam_window = self._motion.cameras(self._msckf.state) if marginalized else []
+            else:
+                cam_window = list(self._msckf.state.camera_window)
 
         # When a whole cohort retires together, retain only enough endpoints
         # for one velocity-only KLT pass. Never extend an MSCKF track.
@@ -663,7 +679,11 @@ class OpenVIOSLAMNode(Node):
         if self._velocity_pub is not None and self._mount_ready:
             self._velocity_observer = VisualVelocity(
                 self._msckf.R_IC, self._msckf.p_IC, self._msckf.state.b_g,
-                block_s=self._velocity_block_s, calibration=self._velocity_calibration)
+                block_s=self._velocity_block_s, calibration=self._velocity_calibration,
+                startup_s=self._startup_s)
+            if self._metric_motion:
+                self._motion = MetricMotion(self._msckf.state, self._velocity_observer,
+                                            self._map_limits, now_ns)
         self._initialized = True
         self.get_logger().info(
             f"Static VIO initialized after {initial['gyro_average_s']:.3f}s. "
@@ -835,7 +855,10 @@ class OpenVIOSLAMNode(Node):
         s = self._msckf.state
         # Odometry pose is in odom, twist in child_frame_id. The launch
         # defines base_link coincident with the IMU, so no arm term here.
-        q, p, v = s.q_GI, s.p_GI, s.R_GI.T @ s.v_GI
+        output = self._motion
+        q = output.quaternion if output else s.q_GI
+        p = output.position if output else s.p_GI
+        v = output.rotation.T @ output.velocity if output else s.R_GI.T @ s.v_GI
 
         odom = Odometry()
         odom.header.stamp = stamp
@@ -926,6 +949,9 @@ class OpenVIOSLAMNode(Node):
         n_feats = self._feature_mgr.n_active if self._feature_mgr else 0
         p = self._msckf.state.p_GI if self._initialized else np.zeros(3)
 
+        motion = self._motion
+        if motion is not None:
+            p = motion.position.copy()
         imu_hz = (1.0 / np.mean(self._imu_dt_window)) if self._imu_dt_window else 0.0
 
         self.get_logger().info(
@@ -935,6 +961,7 @@ class OpenVIOSLAMNode(Node):
             f"Visual batches rejected: {self._msckf.rejected_batches}/{self._msckf.visual_batches} | "
             f"Limited: {self._msckf.limited_batches} | "
             f"Fused tracks: {self._msckf.fused_tracks} | "
+            f"Metric flow: {motion is not None and motion.active} | "
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
             f"Sync lag: {self._timeline.lag_ns / 1e6:.1f}ms | Sync rejects: {dict(self._timeline.rejected)} | "
             f"Drop: {dropped} | Queue P95: {wait_ms:.2f}ms | "
