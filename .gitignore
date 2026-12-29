@@ -1,1 +1,19 @@
+# Local ROS 2 / colcon outputs
+/build/
+/install/
+/log/
+
+# Python build, test and interpreter outputs
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+.venv/
+venv/
+
+# Local sensor recordings and replay traces. Keep existing reference fixtures.
 *.mcap
+*.db3
+*.npz
+*.bag

@@ -1,3 +1,0 @@
-source;share/openvio_slam/environment/ament_prefix_path.sh
-source;share/openvio_slam/environment/path.sh
-source;share/openvio_slam/environment/pythonpath.sh

@@ -1,0 +1,19 @@
+# Repository migration log
+
+Starting point [bb97a1a](https://github.com/JaideepChouhan/openvio_slam/tree/bb97a1a).
+Use this snapshot for the exact paths in older notes. Each phase has
+its own commit. The estimator, camera calibration and Indoor15 limits
+are held fixed throughout this migration.
+
+## Phase 1 · Separate source and generated output
+
+Removed 302 of 503 tracked files from the index. These were colcon build,
+install and log trees, Python caches and egg metadata. Local copies
+remain available. The ignore rules also cover future local bags and
+replay traces. Existing tracked reference data stays versioned.
+History is intact, so the change reduces checkout clutter without
+shrinking old Git objects.
+
+The pre-migration check uses ROS 2 Jazzy, the recorded December 29
+Indoor15 sideways run, the Uno/phone rig, one native math thread,
+250 ms replay warmup and map tracing. No real serial port is needed.
