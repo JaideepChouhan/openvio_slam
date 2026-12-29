@@ -1,13 +1,13 @@
 """
-tests/test_triangulation.py
+tests/unit/test_triangulation.py
 ============================
 Tests for the DLT triangulator.
-Run: python3 -m pytest tests/test_triangulation.py -v
+Run: python3 -m pytest tests/unit/test_triangulation.py -v
 """
 import numpy as np
 import pytest
 import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from openvio_slam.map.triangulator import Triangulator
 from openvio_slam.utils.so3 import exp_map

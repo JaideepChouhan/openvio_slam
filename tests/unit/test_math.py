@@ -1,15 +1,15 @@
 """
-tests/test_math.py
+tests/unit/test_math.py
 ==================
 Comprehensive tests for SO(3) and quaternion utilities.
 
-Run with: python3 -m pytest tests/test_math.py -v
+Run with: python3 -m pytest tests/unit/test_math.py -v
 """
 
 import numpy as np
 import pytest
 import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from openvio_slam.utils.so3 import hat, vee, exp_map, log_map, right_jacobian
 from openvio_slam.utils.quaternion import (

@@ -1,13 +1,13 @@
 """
-tests/test_msckf_propagation.py
+tests/unit/test_msckf_propagation.py
 ================================
 Tests for MSCKF IMU propagation invariants.
-Run: python3 -m pytest tests/test_msckf_propagation.py -v
+Run: python3 -m pytest tests/unit/test_msckf_propagation.py -v
 """
 import numpy as np
 import pytest
 import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from openvio_slam.estimator.msckf import MSCKF
 from openvio_slam.estimator.state import VIOState

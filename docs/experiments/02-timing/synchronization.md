@@ -209,7 +209,7 @@ dp_GC / dθ_I = −R_GI [p_IC]×
 dp_GC / dp_GI = I
 ```
 
-A [central finite-difference test](../../../tests/test_msckf_propagation.py) perturbs the nominal pose through the filter's own error injection and compares the entire augmented covariance, including cross terms with an earlier camera. Before the change, 288 of 729 entries differed at absolute tolerance 1e−8. The corrected derivative passed. The software suite passed 62 tests, excluding the serial hardware script.
+A [central finite-difference test](../../../tests/unit/test_msckf_propagation.py) perturbs the nominal pose through the filter's own error injection and compares the entire augmented covariance, including cross terms with an earlier camera. Before the change, 288 of 729 entries differed at absolute tolerance 1e−8. The corrected derivative passed. The software suite passed 62 tests, excluding the serial hardware script.
 
 The original +1400 ms stationary baseline replay reproduced every nominal state, image time and feature decision exactly. The IMU covariance block was identical. The full covariance equality check failed as expected because the camera blocks changed, with a maximum absolute change of 0.005012. A stationary bag with zero accepted visual features cannot validate those cross terms by position drift alone.
 

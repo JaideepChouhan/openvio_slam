@@ -140,12 +140,12 @@ python3 - <<'PY'
 import glob
 import openvio_slam
 import pytest
-files = [p for p in glob.glob("tests/test*.py") if p != "tests/test_protocol.py"]
+files = [p for p in glob.glob("tests/**/test_*.py", recursive=True) if p != "tests/hardware/serial_protocol.py"]
 raise SystemExit(pytest.main(["-q", *files]))
 PY
 ```
 
-The [consistency tests](../../../tests/test_visual_consistency.py) also check that projected visual constraints leave common global translation and yaw unconstrained at a single linearization. That check is local. It cannot prove long-term observability consistency across changing linearization points. The main remaining risks are the unverified rigid transform, large position corrections on some turns, the existing scale fallback and the lack of an independently measured path. Validate those before enabling a new mounting configuration or claiming metric SLAM accuracy.
+The [consistency tests](../../../tests/unit/test_visual_consistency.py) also check that projected visual constraints leave common global translation and yaw unconstrained at a single linearization. That check is local. It cannot prove long-term observability consistency across changing linearization points. The main remaining risks are the unverified rigid transform, large position corrections on some turns, the existing scale fallback and the lack of an independently measured path. Validate those before enabling a new mounting configuration or claiming metric SLAM accuracy.
 
 ## 5. Isolate the attitude drift on the physical rig | 27 December 2026
 

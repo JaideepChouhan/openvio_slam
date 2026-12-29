@@ -40,7 +40,7 @@ def test_camera_marginal_and_frame_numbers_survive_track_reset():
 
 def test_recovery_while_moving_propagates_every_step_without_stale_zupt(monkeypatch):
     pytest.importorskip('rclpy')
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'openvio_slam/ros'))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'openvio_slam/ros'))
     from vio_node import OpenVIOSLAMNode
     from openvio_slam.constraints.zupt import ZUPTDetector
     from threading import Lock
@@ -95,7 +95,7 @@ def test_recovery_requires_coverage_and_is_bounded(duration, limit, reason):
 
 def test_motion_keeps_imu_history_without_unusable_constraint_work(monkeypatch):
     pytest.importorskip('rclpy')
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'openvio_slam/ros'))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'openvio_slam/ros'))
     from vio_node import OpenVIOSLAMNode
     from openvio_slam.constraints.zupt import ZUPTDetector
     from threading import Lock

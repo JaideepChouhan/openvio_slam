@@ -318,7 +318,7 @@ rotation around the sensor, the sampled force is
 `f₁ = −R₁ᵀ g`. The old acceleration `R₀ f₁ + g` leaks gravity into
 translation. With exact samples, 1 rad/s pitch for 1 second at 100 Hz
 produced 49.05 mm of false displacement. Pairing `R₁ f₁ + g` reduced
-that to below 1e−12 m in [the regression test](../../../tests/test_gravity.py).
+that to below 1e−12 m in [the regression test](../../../tests/unit/test_gravity.py).
 This is a first-order integration rule. Gyro noise remains discretized
 to first order. Neither physical sensor latency nor interpolation error
 is removed by this identity.

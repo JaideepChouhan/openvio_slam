@@ -14,7 +14,7 @@ def test_discovery_excludes_browser_and_groups_transforms(monkeypatch):
         proc('/opt/ros/jazzy/lib/tf2_ros/static_transform_publisher'),
         proc('/opt/ros/jazzy/lib/tf2_ros/static_transform_publisher'),
         proc('chrome', 'https://localhost'),
-        proc('python3', 'tools/profile_pipeline.py'),
+        proc('python3', 'tools/benchmarking/profile_pipeline.py'),
     ]
     monkeypatch.setattr(profile.psutil, 'process_iter', lambda fields: processes)
     groups = profile.discover()

@@ -1,5 +1,5 @@
-// Native test: g++ -std=c++11 -Wall -Wextra -Werror tests/mpu_guard.cpp -o /tmp/mpu-test
-#include "../firmware/robot_controller/mpu_guard.h"
+// Native test: g++ -std=c++11 -Wall -Wextra -Werror tests/integration/mpu_guard.cpp -o /tmp/mpu-test
+#include "../../firmware/robot_controller/mpu_guard.h"
 #include <cassert>
 #include <initializer_list>
 #include <cstring>

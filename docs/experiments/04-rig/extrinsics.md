@@ -64,8 +64,8 @@ a short pre-trigger buffer. It never publishes control messages.
 ```sh
 python3 tools/recording/rig_capture.py ~/slam_ws/fps_trial --rate 0 --seconds 30
 python3 tools/diagnostics/timing_report.py ~/slam_ws/fps_trial
-node tests/phone_fps.js
-python3 -m pytest -q tests/test_sync.py
+node tests/integration/phone_fps.js
+python3 -m pytest -q tests/unit/test_sync.py
 ```
 
 The JavaScript test feeds an ideal 30 Hz source through the real scheduler
@@ -255,7 +255,7 @@ is not accidentally absorbed as bias. Persistent faults require a physical
 inspection with power disconnected.
 
 ```sh
-g++ -std=c++11 -Wall -Wextra -Werror tests/mpu_guard.cpp -o /tmp/mpu-test
+g++ -std=c++11 -Wall -Wextra -Werror tests/integration/mpu_guard.cpp -o /tmp/mpu-test
 /tmp/mpu-test
 arduino-cli compile --fqbn arduino:avr:uno firmware/robot_controller
 ```
@@ -343,8 +343,8 @@ nearly front-facing board after the phone connects. It writes no camera data.
 python3 tools/phone_relay.py "$LAPTOP_IP" --rig-yaml "$RIG"
 ros2 launch openvio_slam openvio_slam.launch.py rig_yaml:="$RIG"
 python3 tools/diagnostics/check_camera_geometry.py --board 8 6 --samples 16
-node tests/phone_fps.js
-python3 -m pytest -q tests/test_camera_geometry.py
+node tests/integration/phone_fps.js
+python3 -m pytest -q tests/integration/test_camera_geometry.py
 ```
 
 ### Throughput and regression checks

@@ -1,4 +1,4 @@
-# tests/test_preintegrator.py
+# tests/unit/test_preintegrator.py
 import numpy as np
 import pytest
 from openvio_slam.imu.preintegrator import IMUPreintegrator

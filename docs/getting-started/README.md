@@ -15,7 +15,7 @@ cd ~/slam_ws/src
 git clone https://github.com/JaideepChouhan/openvio_slam.git
 cd ~/slam_ws
 rosdep install --from-paths src/openvio_slam --ignore-src -r -y
-sudo apt install python3-pytest python3-tornado python3-yaml python3-opencv \
+sudo apt install g++ nodejs python3-pytest python3-tornado python3-yaml python3-opencv \
   ros-jazzy-rosbag2-py ros-jazzy-rosbag2-storage-mcap
 colcon build --packages-select openvio_slam --symlink-install
 source install/setup.bash
@@ -32,11 +32,11 @@ from ROS packages. Use a Python environment that can import Jazzy's `rclpy`.
 ```bash
 cd ~/slam_ws/src/openvio_slam
 export ROS_LOCALHOST_ONLY=1 OPENBLAS_NUM_THREADS=1
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q
+bash tests/check.sh
 ros2 launch openvio_slam openvio_slam.launch.py --show-args
 ```
 
-These commands do not open the physical Uno. For estimator experiments
+The [software checks](../../tests/README.md) do not open the physical Uno. For estimator experiments
 without hardware, continue to [recorded replay](../benchmarks/README.md).
 
 ## 3. Prepare the full robot stack

@@ -16,7 +16,7 @@ package inside the checkout has the same name as the repository.
 | [web_controller](../web_controller) | Laptop dashboard, manual controller and phone camera | [Dashboard server](../web_controller/web_controller_node.py) · [Phone](../web_controller/static/phone/index.html) |
 | [firmware](../firmware/README.md) | Uno sensor and motor interface | [MPU recovery](../firmware/robot_controller/mpu_guard.h) |
 | [tools](../tools) | Capture, calibration, replay, diagnostics and profiling | [Replay](../tools/benchmark_vio.py) |
-| [tests](../tests) | Software checks, fixtures and hardware-only exercises | [Discovery rules](../pytest.ini) |
+| [tests](../tests) | Software checks, fixtures and hardware-only exercises | [Test guide](../tests/README.md) |
 | [docs](README.md) | Guides, evidence and historical designs | [Roadmap](roadmap/README.md) |
 | [resource](../resource) | ROS package index marker | [Package manifest](../package.xml) |
 

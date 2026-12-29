@@ -124,7 +124,7 @@ python3 tools/diagnostics/trace_sensor_gaps.py --seconds 180
 
 ### Motion checks
 
-The [regression tests](../../../tests/test_gap_recovery.py) include a synthetic rig
+The [regression tests](../../../tests/regression/test_gap_recovery.py) include a synthetic rig
 with an initial x position of 3 m, velocity 1 m/s and yaw rate 0.2 rad/s.
 After a 965 ms interruption the filter reached 3.965 m and 0.193 rad.
 It ignored stale stationary evidence, preserved the inertial covariance
@@ -253,9 +253,9 @@ Repeated NACKs and lost range configuration triggered full recovery. Tests
 also check both PWM outputs, stale commands and gyro bias preservation.
 
 ```sh
-g++ -std=c++11 -Wall -Wextra -Werror tests/mpu_guard.cpp -o /tmp/guard
+g++ -std=c++11 -Wall -Wextra -Werror tests/integration/mpu_guard.cpp -o /tmp/guard
 /tmp/guard
-g++ -std=c++11 -Wall -Wextra -Werror -Itests/fake_avr tests/uno_recovery.cpp -o /tmp/uno
+g++ -std=c++11 -Wall -Wextra -Werror -Itests/integration/fake_avr tests/integration/uno_recovery.cpp -o /tmp/uno
 /tmp/uno
 arduino-cli compile --fqbn arduino:avr:uno firmware/robot_controller
 ```

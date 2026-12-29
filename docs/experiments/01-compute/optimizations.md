@@ -118,7 +118,7 @@ OPENBLAS_NUM_THREADS=1 python3 - <<'PY'
 from pathlib import Path
 import openvio_slam
 import pytest
-files = sorted(str(p) for p in Path("tests").glob("test_*.py")
+files = sorted(str(p) for p in Path("tests").rglob("test_*.py")
                if p.name != "test_protocol.py")
 raise SystemExit(pytest.main(["-q", *files]))
 PY

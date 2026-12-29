@@ -5,7 +5,7 @@ Run this BEFORE launching any ROS nodes.
 Connects directly to Arduino, reads raw bytes, validates packets.
 
 Usage:
-    python3 test_protocol.py [/dev/ttyUSB0]
+    python3 tests/hardware/serial_protocol.py [/dev/ttyUSB0]
 
 Expected output when working correctly:
     ✅ Port opened: /dev/ttyUSB0

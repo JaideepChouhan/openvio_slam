@@ -7,7 +7,7 @@ from tools.fit_imu_holds import compare, read_holds
 
 
 def test_recorded_validation_stays_out_of_fit():
-    train, test = read_holds(Path(__file__).parent / 'data/imu_holds_20261226.csv')
+    train, test = read_holds(Path(__file__).resolve().parents[1] / 'data/imu_holds_20261226.csv')
     result = compare(train, test)
     assert not result['both_signs_each_axis']
     assert result['sphere']['test_rms'] < .01 < result['unchanged']['test_rms']

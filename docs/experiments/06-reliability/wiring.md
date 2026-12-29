@@ -284,8 +284,8 @@ Use the first valid IMU receipt as the time origin for window selection.
 ```bash
 arduino-cli compile --fqbn arduino:avr:uno \
   --build-property compiler.cpp.extra_flags=-DOPENVIO_AD0_TEST firmware/robot_controller
-g++ -std=c++11 -Wall -Wextra -Werror -Itests/fake_avr -DOPENVIO_AD0_TEST \
-  tests/uno_recovery.cpp -o /tmp/uno-ad0 && /tmp/uno-ad0
+g++ -std=c++11 -Wall -Wextra -Werror -Itests/integration/fake_avr -DOPENVIO_AD0_TEST \
+  tests/integration/uno_recovery.cpp -o /tmp/uno-ad0 && /tmp/uno-ad0
 python3 tools/diagnostics/imu_report.py "$file" --start 52 --end 82
 ```
 

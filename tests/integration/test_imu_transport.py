@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("rclpy")
 from openvio_slam.utils.local_transport import configure_local_transport
 
-PROFILE = Path(__file__).resolve().parents[1] / 'config' / 'imu_loopback.xml'
+PROFILE = Path(__file__).resolve().parents[2] / 'config' / 'imu_loopback.xml'
 RMW = 'rmw_fastrtps_cpp'
 
 

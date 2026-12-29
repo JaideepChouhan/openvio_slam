@@ -160,7 +160,7 @@ python3 tools/diagnostics/imu_report.py "$run/chunks.bin"
 # Replace these example times with known hold boundaries from this run.
 python3 tools/diagnostics/imu_report.py "$run/chunks.bin" --start 25 --end 85 --hold config/indoor15.yaml
 python3 tools/diagnostics/imu_report.py "$run/chunks.bin" --start 25 --end 85 --tilt config/indoor15.yaml
-python3 -m pytest -q tests/test_imu_report.py
+python3 -m pytest -q tests/unit/test_imu_report.py
 ```
 
 Receipt time is the monotonic time after reading the final chunk of each

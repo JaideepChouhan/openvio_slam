@@ -45,3 +45,12 @@ to current paths. Historical documents retain legacy command examples.
 
 A clean staged checkout passed 237 Python tests, the Node phone scheduler,
 both native firmware tests and 14 CLI help checks. No board was flashed.
+
+## Phase 5 · Separate automatic and hardware tests
+
+The [test guide](../tests/README.md) explains unit, integration, regression
+and hardware checks. The two copies of the serial probe now share one
+implementation. Importing the old tool path no longer opens the Uno.
+The [workflow](../.github/workflows/ci.yml) builds on Jazzy, inspects launch
+arguments and uses the same software checks as a local checkout.
+It needs neither robot access nor private recordings.

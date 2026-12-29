@@ -48,7 +48,7 @@ def test_variation_invalid_data_and_motion_cancel_window():
 @pytest.mark.parametrize("tracks,flow,expected", [(14, 0., False), (16, 3., False), (16, .2, True)])
 def test_visual_gate(monkeypatch, tracks, flow, expected):
     pytest.importorskip('rclpy')
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'openvio_slam/ros'))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'openvio_slam/ros'))
     from vio_node import OpenVIOSLAMNode
     init = averaged([0., 0., 9.81])
     node = Mock(_initialized=False, _initializer=init, _anchor_generation=None, _velocity_pub=None,

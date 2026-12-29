@@ -9,7 +9,7 @@ from test_calibrate_rig import trajectory
 
 
 def test_firmware_gain_is_fixed_and_test_holds_do_not_affect_fit():
-    train, test = read_holds(Path(__file__).parent / 'data/imu_holds_20261226.csv')
+    train, test = read_holds(Path(__file__).resolve().parents[1] / 'data/imu_holds_20261226.csv')
     b, scale = models(train, test, .9405, 9.81)['fixed_gain_bias']
     assert scale == 1/.9405
     np.testing.assert_allclose(b, models(train, test*1.1, .9405, 9.81)['fixed_gain_bias'][0])
@@ -69,7 +69,7 @@ def test_calibration_applied_once_before_interpolation_and_shared_gravity(tmp_pa
     from types import SimpleNamespace
     from unittest.mock import Mock
     from openvio_slam.imu.timeline import ImuTimeline
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'openvio_slam/ros'))
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'openvio_slam/ros'))
     from vio_node import OpenVIOSLAMNode
 
     path = tmp_path / 'slam.yaml'

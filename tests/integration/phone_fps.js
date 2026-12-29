@@ -1,4 +1,4 @@
-// Run with node tests/phone_fps.js. Drive the real camera scheduler and its
+// Run with node tests/integration/phone_fps.js. Drive the real camera scheduler and its
 // draw calls, including native frames whose sizes change after loadedmetadata.
 const assert = require('node:assert/strict');
 const vm = require('node:vm');

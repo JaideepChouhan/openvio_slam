@@ -231,6 +231,6 @@ with fresh output paths. Use the same original board cache. For timing
 run without `--audit`. The diagnostics add work to the block callback.
 The parallax tool prints pair count followed by medians of absolute
 horizontal board shift, outside track count, and three displacement
-ratio quartiles. The [tests](../../../tests/test_natural_replay.py) check geometry,
+ratio quartiles. The [tests](../../../tests/regression/test_natural_replay.py) check geometry,
 exclusion, timestamp pairing, rate sampling and IMU activity scoring.
 The non-hardware suite passed 195 tests.

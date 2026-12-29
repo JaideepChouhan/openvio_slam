@@ -67,7 +67,7 @@ def test_map_depth_and_pixel_errors_checked_in_every_view():
 
 def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
     pytest.importorskip('rclpy')
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     monkeypatch.syspath_prepend(str(root/'openvio_slam/ros'))
     from vio_node import OpenVIOSLAMNode as Node
     poses = [(np.eye(3), np.array([x, 0., 0.])) for x in np.arange(4)*.015]

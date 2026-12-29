@@ -23,7 +23,7 @@ covariance are unchanged. Existing consumers that rotated the incorrect
 twist themselves must remove that workaround. The dashboard labels the
 body X component Forward.
 
-A [ROS message test](../../../tests/test_velocity_frames.py) checks both paths
+A [ROS message test](../../../tests/regression/test_velocity_frames.py) checks both paths
 at +90° yaw. World velocity (0, 2, −0.3) becomes (2, 0, −0.3) m/s.
 The package initializer also contained orphaned instance assignments
 that raised NameError on import. Removing them allows direct testing

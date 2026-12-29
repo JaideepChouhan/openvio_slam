@@ -1,13 +1,13 @@
 """
-tests/test_loop_closure.py
+tests/unit/test_loop_closure.py
 ==========================
 Tests for BoW vocabulary and pose graph optimizer.
-Run: python3 -m pytest tests/test_loop_closure.py -v
+Run: python3 -m pytest tests/unit/test_loop_closure.py -v
 """
 import numpy as np
 import pytest
 import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 from openvio_slam.loop_closure.vocabulary import ORBVocabulary, BinaryKMeans
 from openvio_slam.loop_closure.pose_graph import PoseGraphOptimizer, PoseGraphEdge
