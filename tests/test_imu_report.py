@@ -112,3 +112,27 @@ def test_window_shows_interval_crossing_boundary_and_excludes_end():
     assert stats['entry_dt_ms'] == 510
     assert stats['samples_above_10dps'] == 1 and stats['samples'] == 50
     assert window_stats(s, events, 0, 5.02)[1]['window_faults'] == 0
+
+
+def test_address_probes_including_unread_ids_wrap_and_wrong_identity():
+    from tools.imu_report import address_stats
+
+    rows = [(0, 112, 2, 255, 0, 112), (1, 112, 0, 112, 2, 255),
+            (2, 112, 5, 255, 5, 255), (2, 112, 0, 113, 0, 112),
+            (3, 0, 0, 0, 2, 255)]
+    parts = [packet(0x57, i, *row, *((0, 0) if i == 2 else (3, 3)), 256, (65535+i) % 65536)
+             for i, row in enumerate(rows)]
+    parts.insert(2, packet(0x56, 1, 2, 2, 255, 255, 255, 255))
+    parts.insert(0, packet(0x55, 0, *range(9)))
+    data = b''.join(parts)
+    chunks = HEADER.pack(1, len(data)) + data
+    probes = []
+    samples, events, totals = decode(BytesIO(chunks), probes)
+    assert len(samples) == len(events) == 1 and totals['discarded'] == 0
+    stats = address_stats(iter(probes))
+    assert stats['pairs'] == 5 and stats['sequence_breaks'] == 0
+    assert stats['dual_timeouts_lines_low_before_after'] == 1
+    assert stats['reads69'] == 3
+    assert stats['matching69'] == stats['matching69_with_68_nack'] == 1
+    assert stats['who68'] == {112: 2}
+    assert address_stats(probes[::2])['sequence_breaks'] == 2

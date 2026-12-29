@@ -212,3 +212,90 @@ solder joints with power removed. If faults persist, measure voltage
 at the IMU and observe SDA/SCL during a bench test before replacing the
 sensor. Keep motor power disabled. No queue, timing or estimator setting
 can supply samples missing from the controller.
+
+## Did the address move to 0x69?
+
+**No switch was observed.** With all five leads in place, motor power
+disconnected and the 400 kHz clock restored, we recorded **16,136 pairs
+of identity probes** over 162.34 s. No read at 0x69 succeeded. The Uno
+returned its usual WHO_AM_I value of 0x70 at address 0x68 after the gap.
+The identity byte is different from the I²C address.
+
+| Receipt window (s) | IMU samples | Probe pairs | Successful reads at 0x69 | Largest Uno interval | Peak rotation |
+|---|---:|---:|---:|---:|---:|
+| Rest, 0–30 | 2,989 | 2,989 | 0 | 11 ms | 1.7°/s |
+| Hand motion, 52–82 | 2,912 | 2,953 | 0 | 780 ms | 209.6°/s |
+| Repeat, 121–151 | 2,988 | 2,988 | 0 | 11 ms | 271.2°/s |
+
+Windows include settling. The principal movements lasted about 22 and
+19 seconds. The whole capture, including time between windows, contained
+16,095 valid samples, one fault, no checksum failures and no missing
+probe sequence numbers. Recording stopped partway through a data packet.
+
+### During the interruption
+
+The original read timed out at tick 67734. The first paired probe
+started 3 ms later. The ordinary retry got an address NACK. The
+following table covers the immediate probe and 40 recovery probes.
+
+| 0x69 result | 0x68 result | Pairs |
+|---|---|---:|
+| Timeout | Timeout | 29 |
+| Timeout | Address NACK | 1 |
+| Address NACK | Address NACK | 3 |
+| Address NACK | Read 0x70 | 7 |
+| Address NACK | Read 0x00 | 1 |
+
+In 28 of the 29 dual timeouts the Uno sampled **both SDA and SCL low**
+before and after the transactions. All 16,095 normal pairs had both
+lines high at both checks. The laptop measured 780.07 ms between the
+same two data packets. A simple alternate address alone would not
+explain these observations. The 0x00 read was inconsistent with the
+startup identity. The first valid 0x70 reply during recovery came after
+28 ms, followed by further failures.
+
+These probes sampled digital pin levels on the Uno. They do not directly
+measure AD0, the supply voltage or the waveforms throughout a transaction.
+Sequential reads can miss a brief switch, especially while the bus is
+unavailable. Keep 0x68 as the operating address. The next discriminating
+test is to observe supply voltage at the IMU and SDA/SCL during the same
+failure, or substitute a known-good five-wire harness first. Do not infer
+a particular bad wire from these digital readings.
+
+### Reproducing the bench diagnostic
+
+The optional `OPENVIO_AD0_TEST` build disables motor commands and clamps
+PWM to zero. Use it only with the motor supply disconnected and the
+standalone serial reader. It emits a 19-byte AA 57 record in addition
+to AA 55 samples and AA 56 fault events. No configuration is written
+to 0x69. Each probe reads register 0x75 at 0x69 first, then 0x68. Normal
+paired reads took a median 256 µs. During recovery the test replaces
+each 100 ms wait with ten probe pairs and ten 10 ms delays. Probe traffic
+and timeouts change recovery timing, so this run cannot measure a
+production improvement in gap duration.
+
+AA 57 payload is little-endian `<I8B2H`, then XOR of the payload.
+Fields in order are tick (ms), phase (0 sample, 1 failure, 2 recovery,
+3 failed startup), expected ID, status and ID for 0x69, status and ID
+for 0x68, line masks before and after (bit 0 SDA, bit 1 SCL), elapsed
+probe µs and wrapping sequence. Only status 0 indicates a completed read.
+Use the first valid IMU receipt as the time origin for window selection.
+
+```bash
+arduino-cli compile --fqbn arduino:avr:uno \
+  --build-property compiler.cpp.extra_flags=-DOPENVIO_AD0_TEST robot_controller
+g++ -std=c++11 -Wall -Wextra -Werror -Itests/fake_avr -DOPENVIO_AD0_TEST \
+  tests/uno_recovery.cpp -o /tmp/uno-ad0 && /tmp/uno-ad0
+python3 tools/imu_report.py "$file" --start 52 --end 82
+```
+
+The normal build omits all probing. Its 10,708 application bytes matched
+the installed program exactly. We read and verified the original flash
+before testing, then restored and verified all 32,768 bytes against that
+backup. Neither EEPROM nor the bootloader was rewritten.
+
+The post-restore rest check produced 6,326 normal samples over 63.50 s,
+no firmware faults or failed checksums and an 11 ms maximum device
+interval. Verification included 230 offline Python tests, the phone
+scheduler and native guard, recovery and address tests. The serial
+protocol script was excluded from offline tests.

@@ -14,6 +14,11 @@ void digitalWrite(int, int) {}
 void pinMode(int, int) {}
 int constrain(int n, int a, int b) { return n < a ? a : n > b ? b : n; }
 unsigned long millis() { return now_ms; }
+#ifdef OPENVIO_AD0_TEST
+enum { SDA, SCL };
+int digitalRead(int) { return 1; }
+unsigned long micros() { return now_ms * 1000; }
+#endif
 void delay(int n) { now_ms += n; }
 struct Port {
     std::vector<uint8_t> sent;
@@ -45,6 +50,42 @@ int main() {
     Wire.registers[0x75] = 0x71;
     Wire.registers[0x3f] = 0x10;
     assert(init_mpu9250());
+#ifdef OPENVIO_AD0_TEST
+    process_command("M 150 150");
+    set_motor(150, 150);
+    assert(!motor_left && !motor_right && !pwm[5] && !pwm[6]);
+    for (int i = 0; i < 3; ++i) {
+        Serial.sent.clear();
+        Wire.responding = i == 0 ? 0x68 : (i == 1 ? 0x69 : 0);
+        Wire.missing_status = i == 2 ? 5 : 2;
+        probe_addresses(i);
+        const auto& packet = Serial.sent;
+        assert(packet.size() == 19 && packet[0] == 0xaa && packet[1] == 0x57);
+        assert(packet[6] == i && packet[7] == 0x71);
+        assert(packet[8] == (i == 1 ? 0 : Wire.missing_status));
+        assert(packet[9] == (i == 1 ? 0x71 : 0xff));
+        assert(packet[10] == (i == 0 ? 0 : Wire.missing_status));
+        assert(packet[11] == (i == 0 ? 0x71 : 0xff));
+        assert(packet[16] == i);
+        uint8_t check = 0;
+        for (int k = 2; k < 19; ++k) check ^= packet[k];
+        assert(check == 0);
+    }
+    Wire.responding = 0x68;
+    Wire.failures = 2;
+    Serial.sent.clear();
+    delay(10);
+    loop();
+    assert(Serial.sent.size() == 19 + 13 + 10*19);
+    assert(Serial.sent[6] == 1 && Serial.sent[20] == 0x56);
+    assert(Serial.sent[38] == 2 && !pwm[5] && !pwm[6]);
+    Serial.sent.clear();
+    delay(10);
+    loop();
+    assert(Serial.sent.size() == 62 && Serial.sent[1] == 0x55);
+    assert(Serial.sent[44] == 0x57 && Serial.sent[49] == 0);
+    return 0;
+#endif
     for (int failure : {1, 2, 3}) {
         Serial.sent.clear();
         last_imu_ms = now_ms = 100;

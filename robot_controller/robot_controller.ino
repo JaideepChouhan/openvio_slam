@@ -130,6 +130,31 @@ uint8_t sensor_id = 0, read_error = 0;
 char   cmd_buf[32];
 int    cmd_len = 0;
 
+#ifdef OPENVIO_AD0_TEST
+// Bench only. Use with motor supply disconnected and the standalone reader.
+// Probe the alternate first, before a transient address change can disappear.
+void probe_addresses(uint8_t phase) {
+    static uint16_t sequence = 0;
+    uint8_t packet[19] = {0xaa, 0x57};
+    uint32_t tick = millis();
+    memcpy(packet + 2, &tick, 4);
+    packet[6] = phase;
+    packet[7] = sensor_id;
+    packet[9] = packet[11] = 0xff;
+    packet[12] = digitalRead(SDA) | (digitalRead(SCL) << 1);
+    uint32_t start = micros();
+    packet[8] = mpu::transfer(Wire, 0x69, 0x75, packet+9, 1);
+    packet[10] = mpu::transfer(Wire, MPU_ADDR, 0x75, packet+11, 1);
+    uint16_t elapsed = micros() - start;
+    packet[13] = digitalRead(SDA) | (digitalRead(SCL) << 1);
+    memcpy(packet + 14, &elapsed, 2);
+    memcpy(packet + 16, &sequence, 2);
+    ++sequence;
+    for (uint8_t i = 2; i < 18; ++i) packet[18] ^= packet[i];
+    Serial.write(packet, sizeof(packet));
+}
+#endif
+
 // =============================================================================
 // SETUP
 // =============================================================================
@@ -153,6 +178,9 @@ void setup() {
     // Start with stationary bias calibration. A failed burst must never
     // contribute to the bias or be saved in EEPROM.
     while (!init_mpu9250() || !calibrate_gyro()) {
+#ifdef OPENVIO_AD0_TEST
+        probe_addresses(3);
+#endif
         digitalWrite(LED_BUILTIN, HIGH);
         delay(250);
     }
@@ -185,6 +213,9 @@ void loop() {
         convert_imu(&gx, &gy, &gz, &ax, &ay, &az);
         convert_mag(&mx, &my, &mz);
         send_packet(now, gx, gy, gz, ax, ay, az, mx, my, mz);
+#ifdef OPENVIO_AD0_TEST
+        probe_addresses(0);
+#endif
     }
 
     // ── Motor watchdog ────────────────────────────────────────────────────────
@@ -213,6 +244,10 @@ void loop() {
 // COMMAND PARSER (ASCII text from Pi)
 // =============================================================================
 void process_command(const char* cmd) {
+#ifdef OPENVIO_AD0_TEST
+    (void)cmd;
+    return;
+#endif
     // Motor command: "M <left> <right>"
     if (cmd[0] == 'M' && cmd[1] == ' ') {
         int L, R;
@@ -347,6 +382,9 @@ void clear_commands() {
 bool retry_sample(uint32_t failed_ms) {
     stop_on_fault();
     uint8_t first = read_error;
+#ifdef OPENVIO_AD0_TEST
+    probe_addresses(1);
+#endif
     delay(8);
     mpu::Probe probe;
     uint8_t second = mpu::check_settings(Wire, MPU_ADDR, sensor_id, probe);
@@ -371,7 +409,14 @@ void recover_mpu() {
     // stationary bias. Recalibrating here would absorb real angular motion.
     stop_on_fault();
     do {
+#ifdef OPENVIO_AD0_TEST
+        for (uint8_t i = 0; i < 10; ++i) {
+            probe_addresses(2);
+            delay(10);
+        }
+#else
         delay(100);
+#endif
     } while (!init_mpu9250() || !read_mpu());
     // No stale motor commands accumulated during recovery may be executed.
     clear_commands();
@@ -479,6 +524,9 @@ void send_packet(uint32_t ts_ms,
 // MOTOR CONTROL
 // =============================================================================
 void set_motor(int left, int right) {
+#ifdef OPENVIO_AD0_TEST
+    left = right = 0;
+#endif
     // Deadband ±10
     if (abs(left)  < 10) left  = 0;
     if (abs(right) < 10) right = 0;

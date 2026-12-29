@@ -75,7 +75,7 @@ Both constraints are specific to ground robots. The test platform is built to ex
 
 ![Indoor15 data flow from phone images and Uno IMU samples through MSCKF and local motion estimation to odometry and sparse map points](docs/vio-architecture.png)
 
-The [Indoor15 profile](config/indoor15.yaml) targets 15 FPS. The
+The [Indoor15 profile](config/indoor15.yaml) targets 15 FPS with 640×480 JPEG frames. The
 [live benchmark](LIVE_INDOOR15.md) ran on a laptop. Raspberry Pi 5 is
 the deployment target. The sparse point cloud is a local display map.
 Loop closure, global mapping and autonomous navigation are outside this

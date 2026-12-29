@@ -2,6 +2,7 @@
 import argparse
 import operator
 import struct
+from collections import Counter
 from functools import reduce
 from pathlib import Path
 
@@ -12,12 +13,14 @@ if __package__:
 else:
     from imu_capture import HEADER
 
-PAYLOAD = {0x55: struct.Struct("<I9f"), 0x56: struct.Struct("<I6B")}
+PAYLOAD = {0x55: struct.Struct("<I9f"), 0x56: struct.Struct("<I6B"),
+           0x57: struct.Struct("<I8B2H")}
 
 
-def decode(stream):
+def decode(stream, probes=None):
     """Use receipt time of the final chunk of a packet, including batched reads."""
     samples, events = [], []
+    destinations = {0x55: samples, 0x56: events, 0x57: probes}
     bad = skipped = 0
     stop_ns = None
     buf = bytearray()
@@ -39,8 +42,9 @@ def decode(stream):
                 if len(buf) < length:
                     break
                 if reduce(operator.xor, buf[2:length]) == 0:
-                    rows = samples if buf[1] == 0x55 else events
-                    rows.append((ns, *fmt.unpack_from(buf, 2)))
+                    rows = destinations[buf[1]]
+                    if rows is not None:
+                        rows.append((ns, *fmt.unpack_from(buf, 2)))
                     del buf[:length]
                     continue
                 bad += 1
@@ -50,6 +54,33 @@ def decode(stream):
     if stop_ns is not None and samples:
         totals['final_sample_age_s'] = (stop_ns-samples[-1][0])/1e9
     return np.array(samples, float), events, totals
+
+
+def address_stats(probes):
+    """Count sequential WHO_AM_I probes without treating unread FF as an ID."""
+    modes, status, ids = Counter(), Counter(), Counter()
+    discontinuities = reads69 = match69 = alternate_only = both_low = 0
+    last = None
+    for _, _, phase, expected, s69, id69, s68, id68, before, after, _, seq in probes:
+        if last is not None and seq != (last + 1) % 65536:
+            discontinuities += 1
+        last = seq
+        modes[phase] += 1
+        status[s69, s68] += 1
+        if s69 == s68 == 5 and before == after == 0:
+            both_low += 1
+        if s68 == 0:
+            ids[id68] += 1
+        if s69 == 0:
+            reads69 += 1
+            if expected not in (0, 255) and id69 == expected:
+                match69 += 1
+                if s68 == 2:
+                    alternate_only += 1
+    return dict(pairs=sum(modes.values()), phase=dict(modes), status_69_68=dict(status),
+                dual_timeouts_lines_low_before_after=both_low,
+                who68=dict(ids), reads69=reads69, matching69=match69,
+                matching69_with_68_nack=alternate_only, sequence_breaks=discontinuities)
 
 
 def fault_context(s, events):
@@ -181,15 +212,21 @@ def main():
     mode.add_argument('--tilt', type=Path, help='Indoor15 profile for motion with 3 s still ends')
     p.add_argument('--publisher-gain', type=float, default=.9405)
     args = p.parse_args()
+    probes = []
     with args.capture.open('rb') as stream:
-        s, events, totals = decode(stream)
+        s, events, totals = decode(stream, probes)
     print("Whole file", totals)
+    if probes:
+        print("Whole file probes", address_stats(probes))
     if len(s):
         for event in fault_context(s, events):
             print("Whole file fault", event)
     if not len(s):
         p.error("No complete sample")
     window, report = window_stats(s, events, args.start, args.end)
+    if probes:
+        print("Window probes", address_stats(
+            p for p in probes if args.start <= (p[0]-s[0, 0])/1e9 < args.end))
     if args.hold or args.tilt:
         import yaml
         config = yaml.safe_load((args.hold or args.tilt).read_text())
