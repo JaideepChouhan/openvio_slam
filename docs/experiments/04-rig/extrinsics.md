@@ -62,8 +62,8 @@ output directory outside git. The recorder uses raw serialized messages and
 a short pre-trigger buffer. It never publishes control messages.
 
 ```sh
-python3 tools/rig_capture.py ~/slam_ws/fps_trial --rate 0 --seconds 30
-python3 tools/timing_report.py ~/slam_ws/fps_trial
+python3 tools/recording/rig_capture.py ~/slam_ws/fps_trial --rate 0 --seconds 30
+python3 tools/diagnostics/timing_report.py ~/slam_ws/fps_trial
 node tests/phone_fps.js
 python3 -m pytest -q tests/test_sync.py
 ```
@@ -121,7 +121,7 @@ To reproduce, start with the [rotation replay](../03-msckf/consistency.md).
 Add `--portrait-v7` to `tools/benchmark_vio.py` for column two. For column
 three also refit with `tools/estimate_time_offset.py --portrait-v7`, use
 that R_IC with the same p_IC, and supply the fitted time via
-`--camera-shift-ms`. Run `tools/rotation_report.py` on the three traces
+`--camera-shift-ms`. Run `tools/diagnostics/rotation_report.py` on the three traces
 together with the unchanged original fit and original K. Its optional
 `--portrait-v7` changes the reference and is omitted for the table above.
 
@@ -142,8 +142,8 @@ speeds with short pauses, sideways and depth changes. Avoid motion blur. End
 still. Repeat independently with a different motion sequence.
 
 ```sh
-python3 tools/rig_capture.py ~/slam_ws/board_train --seconds 65
-python3 tools/rig_capture.py ~/slam_ws/board_repeat --seconds 65
+python3 tools/recording/rig_capture.py ~/slam_ws/board_train --seconds 65
+python3 tools/recording/rig_capture.py ~/slam_ws/board_repeat --seconds 65
 # Example only. Substitute the measured square size.
 python3 tools/calibrate_rig.py extract ~/slam_ws/board_train /tmp/a.npz --square-mm 23
 python3 tools/calibrate_rig.py extract ~/slam_ws/board_repeat /tmp/b.npz --square-mm 23
@@ -246,7 +246,7 @@ accelerometer multiplier would hide the symptom and corrupt healthy samples.
 
 The repository Uno sketch previously consumed 14 bytes without checking
 the I²C transfer and assumed ±8 g and ±2000 deg/s persisted. The new
-[guard](../../../robot_controller/mpu_guard.h) checks the transfer, rejects empty
+[guard](../../../firmware/robot_controller/mpu_guard.h) checks the transfer, rejects empty
 blocks and verifies both range fields after each burst. It also protects
 bias estimation. A failure stops motor output, interrupts packets, tries
 initialization again and discards stale commands. The gap forces estimator
@@ -257,7 +257,7 @@ inspection with power disconnected.
 ```sh
 g++ -std=c++11 -Wall -Wextra -Werror tests/mpu_guard.cpp -o /tmp/mpu-test
 /tmp/mpu-test
-arduino-cli compile --fqbn arduino:avr:uno robot_controller
+arduino-cli compile --fqbn arduino:avr:uno firmware/robot_controller
 ```
 
 The simulated bus tests cover short transfers, NACKs, missing bytes, all
@@ -342,7 +342,7 @@ nearly front-facing board after the phone connects. It writes no camera data.
 ```sh
 python3 tools/phone_relay.py "$LAPTOP_IP" --rig-yaml "$RIG"
 ros2 launch openvio_slam openvio_slam.launch.py rig_yaml:="$RIG"
-python3 tools/check_camera_geometry.py --board 8 6 --samples 16
+python3 tools/diagnostics/check_camera_geometry.py --board 8 6 --samples 16
 node tests/phone_fps.js
 python3 -m pytest -q tests/test_camera_geometry.py
 ```
@@ -389,7 +389,7 @@ The follow-up [stationary sensor gap study](../06-reliability/gaps.md) traces th
 
 The operator measured 207 mm across nine squares. We use 23 mm pitch
 with 8×6 inner corners. The phone remained mounted and the target stayed
-fixed. A stationary [geometry check](../../../tools/check_camera_geometry.py)
+fixed. A stationary [geometry check](../../../tools/diagnostics/check_camera_geometry.py)
 found all 48 corners on 12 of 12 views. Decoding the phone JPEG reproduced
 the ROS pixels exactly on all 12. Horizontal and vertical steps measured
 21.67 and 21.53 px, with 1.3° row tilt. The v9 stream was upright.
@@ -536,7 +536,7 @@ were changed during this check.
 
 The operator confirmed approximately +50 mm left and +100 mm up. These
 are components in the assumed IMU axes. We initially withheld the fore-aft component
-to check how well the solver could infer it. The [offline measurement check](../../../tools/check_rig_measurements.py)
+to check how well the solver could infer it. The [offline measurement check](../../../tools/diagnostics/check_rig_measurements.py)
 fits each recording independently. It subtracts the contributions of the
 two supplied components from the velocity-change observations and solves
 for forward offset, bias and gravity. It also reports the unconstrained
@@ -544,7 +544,7 @@ solution and residuals. Ruler values are treated as exact only for this
 sensitivity test. Nothing is loaded into the running estimator.
 
 ```bash
-python3 tools/check_rig_measurements.py --left-mm 50 --up-mm 100 \
+python3 tools/diagnostics/check_rig_measurements.py --left-mm 50 --up-mm 100 \
     train.npz repeat.npz guard.npz validation.npz
 ```
 

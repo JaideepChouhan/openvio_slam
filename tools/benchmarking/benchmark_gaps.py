@@ -1,7 +1,7 @@
 """Run a separate VIO instance on live input. Stall only this test consumer.
 
 Example with ROS sourced and stationary sensors already running:
-    python3 tools/benchmark_gaps.py --pause-ms 200 --trials 3
+    python3 tools/benchmarking/benchmark_gaps.py --pause-ms 200 --trials 3
 """
 import argparse
 import os
@@ -10,7 +10,7 @@ import sys
 import time
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(root), str(root / 'openvio_slam/ros')]
 import numpy as np
 import cv2

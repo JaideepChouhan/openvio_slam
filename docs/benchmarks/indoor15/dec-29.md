@@ -144,7 +144,7 @@ Keep the current 80 tracks, 12 clones and 8,000 display point cap.
 ## Pose accuracy on the live outputs
 
 We detected all 1,095 sideways and 1,094 forward checkerboards.
-The [metric audit](../../../tools/metric_drift.py) compares accepted board poses
+The [metric audit](../../../tools/benchmarking/metric_drift.py) compares accepted board poses
 against published odometry, including the rotating camera offset.
 It uses one rigid alignment over the first half second, no fitted
 scale and a final half-second mean error vector. The board reference
@@ -205,7 +205,7 @@ missed the position targets.
 
 ### Heading during the last 15 seconds at rest
 
-The [hold audit](../../../tools/hold_report.py) measures the net rotation about
+The [hold audit](../../../tools/diagnostics/hold_report.py) measures the net rotation about
 world Z divided by the interval. Body-axis gyro measurements use a
 different frame. For the replay, the predicted rate uses mean gyro
 minus estimated bias rotated to world axes at the start of the hold.
@@ -278,7 +278,7 @@ for ms in 0 125 250; do
     --slam-yaml config/indoor15.yaml --rig-yaml "$rig" \
     --warmup-ms "$ms" --trace-map
 done
-python3 tools/metric_drift.py "$OUT/board.npz" "$rig" \
+python3 tools/benchmarking/metric_drift.py "$OUT/board.npz" "$rig" \
   "$OUT"/start-{0,125,250}.npz "$OUT/live.npz" --bag "$BAG" --motion
 ```
 

@@ -27,7 +27,7 @@ board recording compare two replays of the same input.
    how much image area is excluded. This is a feature exclusion test,
    not a physically target-free scene.
 
-Score exact endpoints using the same [scorer](../../../tools/velocity_report.py).
+Score exact endpoints using the same [scorer](../../../tools/diagnostics/velocity_report.py).
 Compare coverage, first available block after filter initialization,
 motion-only coverage, velocity error, alignment and speed ratio. Include
 a paired comparison on common windows if their timestamps overlap.
@@ -55,7 +55,7 @@ resets. Warmup and the IMU right-endpoint requirement explain the reduction.
 
 ### Check the scene before scoring
 
-The [parallax check](../../../tools/check_parallax.py) samples disjoint image pairs
+The [parallax check](../../../tools/diagnostics/check_parallax.py) samples disjoint image pairs
 250–350 ms apart, removes the integrated camera rotation and selects pairs
 with at least 4 px horizontal board motion dominating vertical motion.
 Outside the exclusion region it tracks up to 250 points with a 1 px
@@ -73,7 +73,7 @@ foreground objects.
 
 ### What changes when the target is unavailable?
 
-The [replay harness](../../../tools/natural_replay.py) fits a planar homography
+The [replay harness](../../../tools/benchmarking/natural_replay.py) fits a planar homography
 in rectified pixels per frame, extends the inner corners by one square
 on each side and takes a single convex hull over the entire clip with
 a 16 px margin. It rejects missing board detections. The fixed mask
@@ -150,7 +150,7 @@ seconds overlapped observer windows, **41.4%**. Time from the first active
 bin to first output was **15.94 s**. Output intervals include past motion
 and become available only at their end.
 
-The [audit](../../../tools/natural_replay.py) found 22 completed three-block
+The [audit](../../../tools/benchmarking/natural_replay.py) found 22 completed three-block
 comparisons from the start of activity through the first output.
 
 * 19 fell at or below the visual change threshold of 0.03/s. Some were
@@ -215,15 +215,15 @@ benchmark node. It does not alter the robot or its configuration.
 export OPENBLAS_NUM_THREADS=1 ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=91
 opts=(--slam trial.yaml --mount measured.yaml --shift-ms -45.764903)
 python3 tools/calibrate_rig.py extract side side-board.npz --square-mm 23
-python3 tools/check_parallax.py side side-board.npz measured.yaml --shift-ms -45.764903
-python3 tools/natural_replay.py side control.npz "${opts[@]}"
-python3 tools/natural_replay.py side excluded.npz "${opts[@]}" --exclude side-board.npz
+python3 tools/diagnostics/check_parallax.py side side-board.npz measured.yaml --shift-ms -45.764903
+python3 tools/benchmarking/natural_replay.py side control.npz "${opts[@]}"
+python3 tools/benchmarking/natural_replay.py side excluded.npz "${opts[@]}" --exclude side-board.npz
 for trace in control excluded; do
-  python3 tools/velocity_report.py side-board.npz measured.yaml "$trace.npz" --bag side
+  python3 tools/diagnostics/velocity_report.py side-board.npz measured.yaml "$trace.npz" --bag side
 done
-python3 tools/velocity_report.py side-board.npz measured.yaml control.npz \
+python3 tools/diagnostics/velocity_report.py side-board.npz measured.yaml control.npz \
   --common-with excluded.npz --bag side
-python3 tools/natural_replay.py room room.npz "${opts[@]}" --audit
+python3 tools/benchmarking/natural_replay.py room room.npz "${opts[@]}" --audit
 ```
 
 For the rate comparison append `--image-hz 14.25` to each side replay

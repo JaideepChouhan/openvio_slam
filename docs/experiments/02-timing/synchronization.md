@@ -2,7 +2,7 @@
 
 ## 1. Establish the clock problem
 
-Tested the stationary recording used in the [optimization log](../01-compute/optimizations.md) at revision 3d465ca. Run `python3 tools/timing_report.py /path/to/mcap_directory` to measure the streams without starting a ROS node. Subtract integer nanoseconds before converting to milliseconds.
+Tested the stationary recording used in the [optimization log](../01-compute/optimizations.md) at revision 3d465ca. Run `python3 tools/diagnostics/timing_report.py /path/to/mcap_directory` to measure the streams without starting a ROS node. Subtract integer nanoseconds before converting to milliseconds.
 
 | Recorded quantity | Median ms | P95 ms |
 |---|---:|---:|
@@ -148,7 +148,7 @@ The independent zero-shift RMS rose to 0.5383 rad/s when the identity matrix fro
 
 The startup-only ROS parameter `camera_time_offset_ms` defaults to **0.0**. For this particular mounting and capture path, the experimental launch argument is `camera_time_offset_ms:=-47.0`. The image worker adds the signed offset in integer nanoseconds before integration. The same corrected stamp goes to initialization, frame processing, odometry, TF and the path. Raw image headers are preserved. A negative offset consumes more of the 500 ms freshness budget. Positive offsets may require waiting for future samples.
 
-With the installed estimator on a separate ROS domain, a 16 s playback of the repeat supplied only the image, calibration and IMU topics. The observer saw 228 images, 161 odometry messages and 161 transforms. All 161 odometry and TF stamps equaled a recorded image stamp minus exactly 47,000,000 ns. Use `tools/timing_report.py BAG --camera-shift-ms -47` to check a bag recorded with that correction enabled.
+With the installed estimator on a separate ROS domain, a 16 s playback of the repeat supplied only the image, calibration and IMU topics. The observer saw 228 images, 161 odometry messages and 161 transforms. All 161 odometry and TF stamps equaled a recorded image stamp minus exactly 47,000,000 ns. Use `tools/diagnostics/timing_report.py BAG --camera-shift-ms -47` to check a bag recorded with that correction enabled.
 
 The original stationary replay with the same +1400 ms offline workaround as section 4 reproduced 1,004 processed images, 950 initialized states and 2.285 mm peak position magnitude. In the router stationary control, zero and −47 ms produced 12.08 and 6.26 mm respectively. These runs accepted no visual corrections and differed by one startup image. They provide regression checks only.
 
@@ -193,7 +193,7 @@ for bag in "$FIRST" "$REPEAT"; do
     python3 tools/benchmark_vio.py "$bag" "$out/fitted_$shift.npz" \
       --camera-shift-ms "$shift" --warmup-ms 250 --extrinsic-yaml /tmp/turn_mount.yaml
   done
-  python3 tools/rotation_report.py "$bag" /tmp/turn_fit.json "$out"/*.npz
+  python3 tools/diagnostics/rotation_report.py "$bag" /tmp/turn_fit.json "$out"/*.npz
 done
 ```
 

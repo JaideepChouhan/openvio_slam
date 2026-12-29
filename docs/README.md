@@ -33,6 +33,6 @@ the deployment target and the limits of laptop measurements.
 
 ## Earlier material
 
-The [original design notes](archive/original-design/), [setup guide](archive/setup-guide.md)
+The [original design notes](archive/original-design), [setup guide](archive/setup-guide.md)
 and [operator guide](archive/user-guide.md) provide historical context.
 They may describe different wiring, commands or planned capabilities.

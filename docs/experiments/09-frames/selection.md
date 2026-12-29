@@ -202,7 +202,7 @@ corners and 23 mm squares. Use fresh output names.
 export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=91 OPENBLAS_NUM_THREADS=1
 rig=config/uno_phone_rig.yaml
 profile=config/indoor15.yaml
-python3 tools/live_trace.py "$BAG" "$rig" online.npz
+python3 tools/benchmarking/live_trace.py "$BAG" "$rig" online.npz
 python3 tools/calibrate_rig.py extract "$BAG" board.npz --square-mm 23
 for start in 0 125 250; do
   python3 tools/benchmark_vio.py "$BAG" "trace-$start.npz" --warmup-ms "$start" \
@@ -210,8 +210,8 @@ for start in 0 125 250; do
 done
 python3 tools/benchmark_vio.py "$BAG" masked.npz --warmup-ms 250 \
   --slam-yaml "$profile" --rig-yaml "$rig" --trace-map --live-mask online.npz
-python3 tools/metric_drift.py board.npz "$rig" trace-250.npz masked.npz --bag "$BAG"
-python3 tools/indoor_report.py trace-250.npz --cache board.npz --bag "$BAG"
+python3 tools/benchmarking/metric_drift.py board.npz "$rig" trace-250.npz masked.npz --bag "$BAG"
+python3 tools/benchmarking/indoor_report.py trace-250.npz --cache board.npz --bag "$BAG"
 ```
 
 Use the earlier sideways clip for the three startup runs and the native
@@ -229,11 +229,11 @@ pixels. This temporary benchmark memory is outside the deployment budget.
 
 ```bash
 # Terminal one
-python3 tools/queue_stress.py worker --pause-at 12 24 42 --stall-ms 300 > worker.jsonl
+python3 tools/benchmarking/queue_stress.py worker --pause-at 12 24 42 --stall-ms 300 > worker.jsonl
 
 # Terminal two
-python3 tools/queue_stress.py source "$BAG" timed.npz
-python3 tools/metric_drift.py board.npz config/uno_phone_rig.yaml timed.npz --bag "$BAG"
+python3 tools/benchmarking/queue_stress.py source "$BAG" timed.npz
+python3 tools/benchmarking/metric_drift.py board.npz config/uno_phone_rig.yaml timed.npz --bag "$BAG"
 ```
 
 For the original queue control, use the same tool in a separate checkout

@@ -4,11 +4,16 @@ Use a bag with a confirmed still ending, the rig YAML and one or more
 live_trace.py or benchmark_vio.py outputs from the same bag. Positive
 angles follow the right-hand rule about the VIO world Z axis.
 """
+import sys
 import argparse
 import json
 from pathlib import Path
 
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from scipy.spatial.transform import Rotation
 import yaml
 
@@ -61,10 +66,7 @@ def hold(stamps, gyro, trace, shift_ns, seconds=15.):
 
 def main():
     from sensor_msgs.msg import Imu
-    if __package__:
-        from .estimate_time_offset import bag_messages
-    else:
-        from estimate_time_offset import bag_messages
+    from tools.estimate_time_offset import bag_messages
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('bag')

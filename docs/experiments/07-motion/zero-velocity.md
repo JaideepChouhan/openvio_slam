@@ -33,11 +33,11 @@ export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=91
 python3 tools/calibrate_rig.py extract stops board.npz --square-mm 23
 python3 tools/benchmark_vio.py stops baseline.npz --warmup-ms 250 \
   --extrinsic-yaml measured.yaml --camera-shift-ms -45.764903 --trace-zupt
-python3 tools/zupt_report.py board.npz baseline.npz --bag stops --camera-shift-ms -45.764903
-python3 tools/metric_drift.py board.npz measured.yaml baseline.npz --bag stops
+python3 tools/diagnostics/zupt_report.py board.npz baseline.npz --bag stops --camera-shift-ms -45.764903
+python3 tools/benchmarking/metric_drift.py board.npz measured.yaml baseline.npz --bag stops
 ```
 
-The [audit](../../../tools/zupt_report.py) matches each physical update to the
+The [audit](../../../tools/diagnostics/zupt_report.py) matches each physical update to the
 median displacement of 48 corners across approximately 200 ms centered
 on its timestamp. It excludes missing endpoints. More than 35 px/s is
 a motion warning. Less than 4 px/s with angular speed below 0.03 rad/s

@@ -254,7 +254,7 @@ export OPENBLAS_NUM_THREADS=1 ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=0
 ros2 launch openvio_slam openvio_slam.launch.py \
   slam_yaml:="$PWD/config/indoor15.yaml" rig_yaml:="$PWD/config/uno_phone_rig.yaml"
 python3 tools/phone_relay.py "$WIFI_IP" --rig-yaml config/uno_phone_rig.yaml
-python3 tools/profile_pipeline.py --seconds 60 --interval 2 --odom
+python3 tools/benchmarking/profile_pipeline.py --seconds 60 --interval 2 --odom
 ```
 
 Use an isolated domain for offline replay. Supply a local MCAP directory
@@ -266,11 +266,11 @@ recordings private. The last four commands need a measured board in view.
 export OPENBLAS_NUM_THREADS=1 ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=91
 python3 tools/benchmark_vio.py "$BAG" trace.npz --warmup-ms 250 --trace-map \
   --slam-yaml config/indoor15.yaml --rig-yaml config/uno_phone_rig.yaml
-python3 tools/indoor_report.py trace.npz
+python3 tools/benchmarking/indoor_report.py trace.npz
 python3 tools/calibrate_rig.py extract "$BAG" board.npz --square-mm 23
-python3 tools/indoor_report.py trace.npz --cache board.npz --bag "$BAG"
-python3 tools/metric_drift.py board.npz config/uno_phone_rig.yaml trace.npz --bag "$BAG"
-python3 tools/velocity_report.py board.npz config/uno_phone_rig.yaml trace.npz --bag "$BAG"
+python3 tools/benchmarking/indoor_report.py trace.npz --cache board.npz --bag "$BAG"
+python3 tools/benchmarking/metric_drift.py board.npz config/uno_phone_rig.yaml trace.npz --bag "$BAG"
+python3 tools/diagnostics/velocity_report.py board.npz config/uno_phone_rig.yaml trace.npz --bag "$BAG"
 ```
 
 The replay JSON separates paced frames from sync losses. The image timing
@@ -282,8 +282,8 @@ rig file, export the actual published poses and compare only shared times.
 Use a fresh filename for the export.
 
 ```bash
-python3 tools/live_trace.py "$BAG" config/uno_phone_rig.yaml online.npz
-python3 tools/metric_drift.py board.npz config/uno_phone_rig.yaml online.npz trace.npz --bag "$BAG"
+python3 tools/benchmarking/live_trace.py "$BAG" config/uno_phone_rig.yaml online.npz
+python3 tools/benchmarking/metric_drift.py board.npz config/uno_phone_rig.yaml online.npz trace.npz --bag "$BAG"
 ```
 
 Validation of the staged checkout passed the phone FPS JavaScript test and

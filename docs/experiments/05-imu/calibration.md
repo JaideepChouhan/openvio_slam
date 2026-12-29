@@ -99,7 +99,7 @@ Use a different output path for each run. No robot connection is required.
 ```bash
 OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=89 python3 tools/benchmark_vio.py \
   "$BAG" "$OUT.npz" --warmup-ms 250 --cv 1
-python3 tools/rotation_report.py "$BAG" "$FIT_JSON" old.npz new.npz
+python3 tools/diagnostics/rotation_report.py "$BAG" "$FIT_JSON" old.npz new.npz
 ```
 
 The rotation command is for the turn and repeat bags. See the timing report
@@ -124,7 +124,7 @@ crossed the selected windows. The diagnostic checksum counter stayed at
 zero. This does not establish the physical cause of the gaps.
 
 ```bash
-python3 tools/fit_imu_holds.py tests/data/imu_holds_20261226.csv
+python3 tools/calibration/fit_imu_holds.py tests/data/imu_holds_20261226.csv
 ```
 
 Fit the residual ‖s ⊙ (a − b)‖ − g with g = 9.81 m/s². The Jacobian uses
@@ -280,12 +280,12 @@ Use the [rig extraction caches](../04-rig/extrinsics.md) with 23 mm squares
 and the approximate ruler vector in IMU axes. Run from the checkout.
 
 ```bash
-OPENBLAS_NUM_THREADS=1 python3 tools/check_gravity.py \
+OPENBLAS_NUM_THREADS=1 python3 tools/diagnostics/check_gravity.py \
   tests/data/imu_holds_20261226.csv guard.npz train.npz repeat.npz validation.npz \
   --publisher-gain 0.9405 --arm-mm -16 50 100
 ```
 
-The [diagnostic](../../../tools/check_gravity.py) uses the same per-run hand-eye
+The [diagnostic](../../../tools/diagnostics/check_gravity.py) uses the same per-run hand-eye
 rotation, delay and gyro path for every model. First, allow gravity and
 a constant bias to float in the lever-arm fit. Then independently fix
 gravity at 9.81 opposite the mean of the first two seconds of rotated
@@ -381,7 +381,7 @@ and the lever arm.
 
 ### Score only matching board views
 
-[Metric drift scoring](../../../tools/metric_drift.py) matches image stamps exactly
+[Metric drift scoring](../../../tools/benchmarking/metric_drift.py) matches image stamps exactly
 and uses the recorded lens model. Transform the IMU pose to the lens center
 with the same reference arm (−16, 50, 100) mm and first-fit rotation in
 every trace. Estimate rotation and translation over the first half second.
@@ -400,7 +400,7 @@ Pass the measured file to the scorer in both cases. Older extraction
 caches need the original bag to recover the first IMU header time.
 
 ```bash
-python3 tools/metric_drift.py validation.npz measured.yaml \
+python3 tools/benchmarking/metric_drift.py validation.npz measured.yaml \
   baseline.npz trial.npz --bag validation
 ```
 

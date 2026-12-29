@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-tools/calibrate_imu_camera.py
+tools/calibration/calibrate_imu_camera/calibrate_imu_camera.py
 ==============================
 Estimate the IMU-to-Camera extrinsic transform T_IC from a calibration sequence.
 
@@ -54,7 +54,7 @@ Input image directory:
     Must be synchronized to IMU timestamps within ~5ms.
 
 Usage:
-    python3 tools/calibrate_imu_camera.py \
+    python3 tools/calibration/calibrate_imu_camera/calibrate_imu_camera.py \
         --images ~/calibration/frames/ \
         --imu    ~/calibration/imu.csv \
         --board-size 9x6 \
@@ -72,7 +72,7 @@ import yaml
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 
 # ─── Checkerboard detection ────────────────────────────────────────────────────

@@ -66,7 +66,7 @@ def main():
     def callback(topic):
         return lambda msg, info: record(msg, info, topic)
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from openvio_slam.utils.local_transport import prepare_local_transport
     prepare_local_transport(camera=not args.timing_only)
 

@@ -1,16 +1,18 @@
 """Compare short VIO rotations with tracked rays on common image intervals."""
+import sys
 import argparse
 import json
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from scipy.spatial.transform import Rotation
 
-if __package__:
-    from .estimate_time_offset import bag_messages, read_bag
-else:
-    from estimate_time_offset import bag_messages, read_bag
+from tools.estimate_time_offset import bag_messages, read_bag
 
 
 def compare(pairs, epoch_ns, r_ic, traces):

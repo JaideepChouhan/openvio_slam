@@ -1,15 +1,17 @@
 """Summarize a bounded replay and optionally check sparse optical depth on a board."""
+import sys
+from pathlib import Path
 import argparse
 import json
 
 import numpy as np
 
-if __package__:
-    from .calibrate_rig import poses
-    from .estimate_time_offset import bag_messages
-else:
-    from calibrate_rig import poses
-    from estimate_time_offset import bag_messages
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+
+from tools.calibrate_rig import poses
+from tools.estimate_time_offset import bag_messages
 
 
 def board_depth(samples, k, wc, board, half_extent):

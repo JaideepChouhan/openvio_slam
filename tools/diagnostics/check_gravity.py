@@ -1,18 +1,19 @@
 """Compare /imu accelerometer models on independent holds and board motions."""
+import sys
 import argparse
 import json
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from scipy.optimize import least_squares
 
-if __package__:
-    from .calibrate_rig import gyro_path, hand_eye, lever_system, poses, solve_lever
-    from .fit_imu_holds import compare, read_holds
-else:
-    from calibrate_rig import gyro_path, hand_eye, lever_system, poses, solve_lever
-    from fit_imu_holds import compare, read_holds
+from tools.calibrate_rig import gyro_path, hand_eye, lever_system, poses, solve_lever
+from tools.fit_imu_holds import compare, read_holds
 
 
 def models(train, test, publisher_gain, g):

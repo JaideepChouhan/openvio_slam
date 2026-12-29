@@ -17,7 +17,7 @@ electrical requirements for a different breakout before connecting it.
 | AD0 | GND, separate jumper | Select address 0x68 |
 
 The tested driver channel assignment is M1 left and M2 right.
-The [controller sketch](../../robot_controller/robot_controller.ino)
+The [controller sketch](../../firmware/robot_controller/robot_controller.ino)
 uses D5/D4 for left PWM/direction and D6/D7 for right PWM/direction.
 The USB link runs at 115200 baud. The 43-byte sample frame begins
 with AA 55 and carries a millisecond tick, nine floats and an XOR

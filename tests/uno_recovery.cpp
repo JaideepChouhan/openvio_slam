@@ -44,7 +44,7 @@ void process_command(const char*);
 void init_ak8963();
 void mpu_write(uint8_t, uint8_t);
 void ak_write(uint8_t, uint8_t);
-#include "../robot_controller/robot_controller.ino"
+#include "../firmware/robot_controller/robot_controller.ino"
 
 int main() {
     Wire.registers[0x75] = 0x71;

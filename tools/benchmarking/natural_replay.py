@@ -149,7 +149,7 @@ def activity_summary(events, data, shift_ns, rows):
 
 def run(args):
     # Match benchmark_vio.py's entry point, independent of installed node versions.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from tools import benchmark_vio as bv
     cv2.setNumThreads(1)
     bv.rclpy.init(args=['--ros-args', '--log-level', 'error',

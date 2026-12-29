@@ -117,7 +117,7 @@ development results. The first board run also supplied the mount rotation.
 
 ### Full replay with the 0.7 s observer
 
-The [scorer](../../../tools/velocity_report.py) uses only exact endpoint matches,
+The [scorer](../../../tools/diagnostics/velocity_report.py) uses only exact endpoint matches,
 in original image timestamps. For each window it recovers the IMU position
 from board pose as `p_WI = -R_WC t_CW - R_WI p_IC`. It divides displacement
 by elapsed time, expressing the result in IMU axes at the end. The
@@ -216,7 +216,7 @@ python3 tools/benchmark_vio.py stops base.npz --warmup-ms 250 \
 python3 tools/benchmark_vio.py stops observer.npz --warmup-ms 250 \
   --extrinsic-yaml measured.yaml --camera-shift-ms -45.764903 \
   --slam-yaml trial.yaml --reference base.npz
-python3 tools/velocity_report.py board.npz measured.yaml observer.npz --bag stops
+python3 tools/diagnostics/velocity_report.py board.npz measured.yaml observer.npz --bag stops
 ```
 
 With an explicit non-placeholder mount and the observer enabled,
@@ -417,7 +417,7 @@ the same mount, time correction and accelerometer profile. The board
 data enters only the offline scorer. All six motion recordings were used
 during development. The clip named Validation is also development data.
 
-The [velocity scorer](../../../tools/velocity_report.py) now reports two kinds
+The [velocity scorer](../../../tools/diagnostics/velocity_report.py) now reports two kinds
 of coverage. Overall coverage sums disjoint output durations divided by
 initialized time. **Motion coverage** independently segments the board
 reference into disjoint intervals at least 0.7 s long, skipping board

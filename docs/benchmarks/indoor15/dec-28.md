@@ -82,7 +82,7 @@ bad checksums, one successful MPU retry and three full recovery events.
 The last firmware record was `tick=384241 first=5 retry=5 who=ff power=ff gyro=ff accel=ff`.
 
 The local Arduino AVR Wire implementation defines code 5 as a timeout.
-The [firmware](../../../robot_controller/robot_controller.ino) and
+The [firmware](../../../firmware/robot_controller/robot_controller.ino) and
 [diagnostic format](../../experiments/06-reliability/gaps.md) leave unread registers at FF. This
 locates a real failure on the Uno-to-MPU transaction path. It does not
 identify a particular wire, power rail or failed sensor. CPU load cannot
@@ -192,7 +192,7 @@ rate was −0.065°/s. Check the filter bias against that measured rate.
 | Live image mask | −0.545°/s | +0.480°/s | +0.480°/s | +0.480°/s |
 | Actual live poses | Unavailable | Unavailable | Unavailable | +0.120°/s |
 
-The [hold audit](../../../tools/hold_report.py) rotates the mean gyro minus
+The [hold audit](../../../tools/diagnostics/hold_report.py) rotates the mean gyro minus
 mean estimated bias into the world frame at the start of the hold.
 It compares the Z component with the net rotation about world Z per
 second. The resulting residual predicts the replay drift within
@@ -223,7 +223,7 @@ drift. Separate distance and multi-depth validation are still needed.
 
 ## Where replay CPU time goes
 
-The [stage profiler](../../../tools/profile_mapping.py) measures non-overlapping
+The [stage profiler](../../../tools/benchmarking/profile_mapping.py) measures non-overlapping
 calling-thread CPU times. Divide each stage total by the count of
 processed images to amortize occasional work across all images. IMU
 advance includes propagation, zero-velocity work and inertial integration
@@ -277,24 +277,24 @@ Set `BAG` and `OUT` to absolute local paths.
 
 ```bash
 export ROS_LOCALHOST_ONLY=1 OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=0
-python3 tools/profile_pipeline.py --seconds 60 --interval 2 --odom
+python3 tools/benchmarking/profile_pipeline.py --seconds 60 --interval 2 --odom
 
 # After the live capture
 export ROS_DOMAIN_ID=91
 mkdir -p "$OUT"
 rig=config/uno_phone_rig.yaml
 args=("$BAG" --warmup-ms 250 --slam-yaml config/indoor15.yaml --rig-yaml "$rig" --trace-map)
-python3 tools/live_trace.py "$BAG" "$rig" "$OUT/live.npz"
-python3 tools/profile_mapping.py "${args[@]}" "$OUT/profile.npz"
+python3 tools/benchmarking/live_trace.py "$BAG" "$rig" "$OUT/live.npz"
+python3 tools/benchmarking/profile_mapping.py "${args[@]}" "$OUT/profile.npz"
 python3 tools/benchmark_vio.py "${args[@]}" "$OUT/full.npz" --reference "$OUT/profile.npz"
 python3 tools/benchmark_vio.py "${args[@]}" "$OUT/masked.npz" --live-mask "$OUT/live.npz"
-python3 tools/hold_report.py "$BAG" "$rig" "$OUT"/{full,masked,live}.npz --seconds 15
+python3 tools/diagnostics/hold_report.py "$BAG" "$rig" "$OUT"/{full,masked,live}.npz --seconds 15
 
 # Checkerboard recordings only
 python3 tools/calibrate_rig.py extract "$BAG" "$OUT/board.npz" --square-mm 23
-python3 tools/metric_drift.py "$OUT/board.npz" "$rig" "$OUT/live.npz" --bag "$BAG" --motion
-python3 tools/metric_drift.py "$OUT/board.npz" "$rig" "$OUT"/{full,masked,live}.npz --bag "$BAG" --motion
-python3 tools/indoor_report.py "$OUT/full.npz" --cache "$OUT/board.npz" --bag "$BAG"
+python3 tools/benchmarking/metric_drift.py "$OUT/board.npz" "$rig" "$OUT/live.npz" --bag "$BAG" --motion
+python3 tools/benchmarking/metric_drift.py "$OUT/board.npz" "$rig" "$OUT"/{full,masked,live}.npz --bag "$BAG" --motion
+python3 tools/benchmarking/indoor_report.py "$OUT/full.npz" --cache "$OUT/board.npz" --bag "$BAG"
 ```
 
 For the version comparison run the full replay in a separate clean

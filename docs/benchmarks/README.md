@@ -19,14 +19,14 @@ args=("$BAG" --warmup-ms 250 --trace-map --slam-yaml config/indoor15.yaml
       --rig-yaml config/uno_phone_rig.yaml)
 python3 tools/benchmark_vio.py "${args[@]}" "$OUT/base.npz"
 python3 tools/benchmark_vio.py "${args[@]}" "$OUT/repeat.npz" --reference "$OUT/base.npz"
-python3 tools/indoor_report.py "$OUT/base.npz"
+python3 tools/benchmarking/indoor_report.py "$OUT/base.npz"
 ```
 
 For a fixed 8×6 inner-corner board with verified 23 mm squares, also run
 
 ```bash
 python3 tools/calibrate_rig.py extract "$BAG" "$OUT/corners.npz" --square-mm 23
-python3 tools/metric_drift.py "$OUT/corners.npz" config/uno_phone_rig.yaml \
+python3 tools/benchmarking/metric_drift.py "$OUT/corners.npz" config/uno_phone_rig.yaml \
   "$OUT/base.npz" "$OUT/repeat.npz" --bag "$BAG" --motion
 ```
 
@@ -34,7 +34,7 @@ python3 tools/metric_drift.py "$OUT/corners.npz" config/uno_phone_rig.yaml \
 
 - Compare versions on identical image stamps and a fixed calibration. Use a fresh output directory for each trial.
 - A replay starts with fresh state. The live estimator may carry earlier motion history. [Heading drift](../experiments/10-heading/drift.md) shows why that matters.
-- Use `python3 tools/profile_pipeline.py --seconds 60 --interval 2 --odom` in the **live** domain to include the other running processes. 100% CPU equals one logical core. Measure the dashboard connection and recorder load consistently.
+- Use `python3 tools/benchmarking/profile_pipeline.py --seconds 60 --interval 2 --odom` in the **live** domain to include the other running processes. 100% CPU equals one logical core. Measure the dashboard connection and recorder load consistently.
 - Report accuracy only for scenes with a reference. Admission counts can include repeated surfaces. A larger map alone cannot establish scale accuracy.
 
 ![Published live errors versus a fresh replay on common image stamps](../assets/plots/indoor15-new-leads.png)

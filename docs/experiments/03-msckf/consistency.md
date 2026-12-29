@@ -34,7 +34,7 @@ Use the inverse intrinsic matrix directly on rectified pixels. Keep raw-pixel co
 | Repeat, identity and −47 ms | 0.664° → 0.610° | 6.57° → 7.10° |
 | Repeat, fitted and −47 ms | 0.692° → 0.717° | 8.93° → 10.78° |
 
-Rotation RMS compares consecutive VIO attitudes with [tracked bearing rotation](../../../tools/rotation_report.py) using the first fitted mount for scoring. Each row compares matching image pairs for that setting across revisions. Section 8 of the timing report intersected pairs across settings, hence small rounding differences. The original 31.156 s event fell to 1.83° in full replay but a larger event appeared elsewhere. The coordinate error was real and insufficient to explain the jumps. Synthetic position RMSE changed from 33.685 to 33.657 mm with 180/192 individual tracks passing. All 64 software tests passed.
+Rotation RMS compares consecutive VIO attitudes with [tracked bearing rotation](../../../tools/diagnostics/rotation_report.py) using the first fitted mount for scoring. Each row compares matching image pairs for that setting across revisions. Section 8 of the timing report intersected pairs across settings, hence small rounding differences. The original 31.156 s event fell to 1.83° in full replay but a larger event appeared elsewhere. The coordinate error was real and insufficient to explain the jumps. Synthetic position RMSE changed from 33.685 to 33.657 mm with 180/192 individual tracks passing. All 64 software tests passed.
 
 ## 2. Propagate startup gyro calibration uncertainty
 
@@ -106,7 +106,7 @@ Resetting a dozen camera blocks one by one added Python work to the stationary v
 
 For the full 62.94 s repeat, I pinned sequential replay to one logical CPU with one BLAS thread, one OpenCV thread, fitted mounting, −47 ms timing and tracing disabled. Run order was old, new, new, old. The original CPU times were 8.396 and 8.066 s. Updated CPU times were 8.833 and 7.685 s. The means differ by around 0.3%, smaller than the variation between runs. This comparison excludes reading the bag and the live ROS and camera stack.
 
-The [synthetic motion check](../../../tools/check_motion.py) now accepts multiple seeds. For 20 matched 12 s trials (seeds 103–122), pooled position RMSE was 109.97 mm originally and 109.72 mm afterward. The median trial moved from 85.44 to 85.87 mm. Thirteen trials improved and seven worsened. Both variants passed 3,600 of 3,840 tracks individually. These trials use known trajectories and injected measurement noise. They bypass the phone, tracking and startup. This is a regression test with no clear translation gain.
+The [synthetic motion check](../../../tools/diagnostics/check_motion.py) now accepts multiple seeds. For 20 matched 12 s trials (seeds 103–122), pooled position RMSE was 109.97 mm originally and 109.72 mm afterward. The median trial moved from 85.44 to 85.87 mm. Thirteen trials improved and seven worsened. Both variants passed 3,600 of 3,840 tracks individually. These trials use known trajectories and injected measurement noise. They bypass the phone, tracking and startup. This is a regression test with no clear translation gain.
 
 ### Replay instructions
 
@@ -118,11 +118,11 @@ out=$(mktemp -d)
 python3 tools/benchmark_vio.py "$REPEAT" "$out/fitted.npz" \
   --warmup-ms 250 --camera-shift-ms -47 --extrinsic-yaml /tmp/turn_mount.yaml \
   --trace-updates > "$out/fitted.log"
-python3 tools/rotation_report.py "$REPEAT" /tmp/turn_fit.json "$out/fitted.npz"
+python3 tools/diagnostics/rotation_report.py "$REPEAT" /tmp/turn_fit.json "$out/fitted.npz"
 python3 tools/benchmark_vio.py "$FIRST" "$out/default.npz" --warmup-ms 250
 python3 tools/benchmark_vio.py "$LEGACY" "$out/legacy.npz" --camera-shift-ms 1400
 python3 tools/benchmark_vio.py "$STATIONARY" "$out/stationary.npz"
-python3 tools/check_motion.py "$out/trials.npz" --trials 20
+python3 tools/diagnostics/check_motion.py "$out/trials.npz" --trials 20
 ```
 
 LEGACY denotes the old unsynchronized 093621 recording and STATIONARY denotes the 184332 router control. The +1400 ms workaround belongs only to the legacy recording. Use the new check_motion.py by absolute path from either checkout to select the filter version through the working directory. The rotation reporter accepts multiple traces for a shared intersection. Hardware bags and local traces are excluded from these commits.

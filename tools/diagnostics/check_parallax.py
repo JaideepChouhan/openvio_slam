@@ -1,21 +1,21 @@
 """Offline parallax check for lateral motion, independent of the velocity estimate."""
+import sys
 import argparse
 import json
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from scipy.spatial.transform import Rotation, Slerp
 import yaml
 
-if __package__:
-    from .calibrate_rig import gyro_path
-    from .estimate_time_offset import bag_messages
-    from .natural_replay import allowed, background_mask
-else:
-    from calibrate_rig import gyro_path
-    from estimate_time_offset import bag_messages
-    from natural_replay import allowed, background_mask
+from tools.calibrate_rig import gyro_path
+from tools.estimate_time_offset import bag_messages
+from tools.natural_replay import allowed, background_mask
 
 
 def residual(previous, current, k, rotation):

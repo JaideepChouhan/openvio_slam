@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-tools/build_vocabulary.py
+tools/mapping/build_vocabulary.py
 =========================
 Offline tool: build and save an ORB Bag-of-Words vocabulary.
 
 Usage:
-    python3 tools/build_vocabulary.py --images /path/to/images/ \
+    python3 tools/mapping/build_vocabulary.py --images /path/to/images/ \
                                       --output config/orb_vocabulary.pkl \
                                       [--k1 10] [--k2 10]
 
@@ -21,7 +21,7 @@ import numpy as np
 import cv2
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from openvio_slam.loop_closure.vocabulary import ORBVocabulary
 
 

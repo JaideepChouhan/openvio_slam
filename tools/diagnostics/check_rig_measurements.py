@@ -3,18 +3,20 @@
 Axes are IMU X forward, Y left and Z up. All runs are fit independently.
 This sensitivity test never exports a calibration or changes live parameters.
 """
+import sys
 import argparse
 import json
 from pathlib import Path
 
 import cv2
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from scipy.optimize import least_squares
 
-if __package__:
-    from .calibrate_rig import gyro_path, hand_eye, lever_system, poses, solve_lever
-else:
-    from calibrate_rig import gyro_path, hand_eye, lever_system, poses, solve_lever
+from tools.calibrate_rig import gyro_path, hand_eye, lever_system, poses, solve_lever
 
 
 def check_axes(design, target, left_mm, up_mm, forward_mm=None):

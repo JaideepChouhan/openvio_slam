@@ -50,10 +50,10 @@ readings. These are firmware outputs before ROS scaling, not ADC counts.
 | 176758 | 5 / 5 | 44.08 | 492 |
 | 177531 | 6 / 5 | 16.90 | Still silent when closed |
 
-In the [Uno sketch](../../../robot_controller/robot_controller.ino), a failed
+In the [Uno sketch](../../../firmware/robot_controller/robot_controller.ino), a failed
 sample stops the motors and triggers a checked retry. The installed AVR
 Wire library defines 5 as timeout and 2 as address NACK. The
-[guard](../../../robot_controller/mpu_guard.h) defines 6 as short read and 32
+[guard](../../../firmware/robot_controller/mpu_guard.h) defines 6 as short read and 32
 as a range mismatch. The first nine faults timed out on the register
 selection for the sample burst. The last returned a short read. Eight
 retry probes timed out and one got an address NACK.
@@ -154,12 +154,12 @@ uses NumPy, PyYAML for the profile and SciPy for the tilt check.
 
 ```bash
 run=$(mktemp -d)
-python3 tools/imu_capture.py "$run" --port /dev/ttyUSB0 --seconds 240
+python3 tools/recording/imu_capture.py "$run" --port /dev/ttyUSB0 --seconds 240
 # To stop early from another shell create an empty file named stop in the run directory.
-python3 tools/imu_report.py "$run/chunks.bin"
+python3 tools/diagnostics/imu_report.py "$run/chunks.bin"
 # Replace these example times with known hold boundaries from this run.
-python3 tools/imu_report.py "$run/chunks.bin" --start 25 --end 85 --hold config/indoor15.yaml
-python3 tools/imu_report.py "$run/chunks.bin" --start 25 --end 85 --tilt config/indoor15.yaml
+python3 tools/diagnostics/imu_report.py "$run/chunks.bin" --start 25 --end 85 --hold config/indoor15.yaml
+python3 tools/diagnostics/imu_report.py "$run/chunks.bin" --start 25 --end 85 --tilt config/indoor15.yaml
 python3 -m pytest -q tests/test_imu_report.py
 ```
 

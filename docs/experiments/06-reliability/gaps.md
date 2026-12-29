@@ -42,7 +42,7 @@ was enlarged. The timeline still requires both bounding IMU samples and
 rejects the same physical gaps. Reset logs name the cause, duration and
 counts. A subscriber gap alone cannot identify the physical device at fault.
 
-A separate [benchmark instance](../../../tools/benchmark_gaps.py) listened to live
+A separate [benchmark instance](../../../tools/benchmarking/benchmark_gaps.py) listened to live
 stationary sensors. It ran the image worker and estimator, suppressed test
 pose, TF and map output, and paused only its own ROS executor. Each trial
 allowed five seconds after resuming. The earlier code was from `8807a75`.
@@ -56,7 +56,7 @@ Run from the checkout root with ROS sourced, a live camera and a stationary
 rig. A second estimator adds load. Use the same sensor settings each time.
 
 ```sh
-OPENBLAS_NUM_THREADS=1 python3 tools/benchmark_gaps.py --pause-ms 200 --trials 3
+OPENBLAS_NUM_THREADS=1 python3 tools/benchmarking/benchmark_gaps.py --pause-ms 200 --trials 3
 ```
 
 ## 2. Resume after a short camera interruption
@@ -115,11 +115,11 @@ cause in both cases. The running robot estimator received unmodified
 sensor streams throughout these experiments.
 
 ```sh
-python3 tools/benchmark_gaps.py --camera-only --pause-ms 920
-python3 tools/benchmark_gaps.py --camera-only --pause-ms 920 --settle-s 12
-python3 tools/benchmark_gaps.py --imu-only --pause-ms 200 --trials 1
-python3 tools/benchmark_gaps.py --camera-only --pause-ms 1700 --trials 1
-python3 tools/trace_sensor_gaps.py --seconds 180
+python3 tools/benchmarking/benchmark_gaps.py --camera-only --pause-ms 920
+python3 tools/benchmarking/benchmark_gaps.py --camera-only --pause-ms 920 --settle-s 12
+python3 tools/benchmarking/benchmark_gaps.py --imu-only --pause-ms 200 --trials 1
+python3 tools/benchmarking/benchmark_gaps.py --camera-only --pause-ms 1700 --trials 1
+python3 tools/diagnostics/trace_sensor_gaps.py --seconds 180
 ```
 
 ### Motion checks
@@ -148,7 +148,7 @@ fallback, so neither supplies independent ground truth.
 
 ### Live observation
 
-The [passive observer](../../../tools/trace_sensor_gaps.py) compares source stamps
+The [passive observer](../../../tools/diagnostics/trace_sensor_gaps.py) compares source stamps
 with monotonic callback spacing. It stores timestamps only. Its own queue
 can also be delayed. Correlate its reports with the estimator log and USB
 diagnostics before inferring losses.
@@ -257,7 +257,7 @@ g++ -std=c++11 -Wall -Wextra -Werror tests/mpu_guard.cpp -o /tmp/guard
 /tmp/guard
 g++ -std=c++11 -Wall -Wextra -Werror -Itests/fake_avr tests/uno_recovery.cpp -o /tmp/uno
 /tmp/uno
-arduino-cli compile --fqbn arduino:avr:uno robot_controller
+arduino-cli compile --fqbn arduino:avr:uno firmware/robot_controller
 ```
 
 The Uno build went from 10,296 to 10,708 flash bytes and 500 to 510
@@ -289,7 +289,7 @@ checked by the existing reader. On reopening it clears parser bytes and
 starts a new sample clock. Retry cost stays bounded even if USB never
 returns. Diagnostics continue to run while offline.
 
-With ROS sourced, run `ROS_DOMAIN_ID=89 python3 tools/benchmark_imu_reconnect.py`
+With ROS sourced, run `ROS_DOMAIN_ID=89 python3 tools/benchmarking/benchmark_imu_reconnect.py`
 from the checkout root. The probe runs the real ROS executor with a
 nonexistent port in a temporary directory. Compare the same harness on
 6b8d441 and this revision. Use an isolated domain for the test.
@@ -325,7 +325,7 @@ We therefore cannot attribute their clean timing to the retry code.
 The laptop had restarted and the physical USB port changed from 1-3 to
 1-2 between sessions.
 
-The independent [gap tracer](../../../tools/trace_sensor_gaps.py) observed up to
+The independent [gap tracer](../../../tools/diagnostics/trace_sensor_gaps.py) observed up to
 343.46 ms between IMU callbacks during its 48 s run. Header spacing
 never exceeded 11.1 ms. The tracer saw 4,772 messages in order and
 a 16.8 ms p95 sample age. The odometry callback interval reached
@@ -380,7 +380,7 @@ that opens the robot port was excluded.
 * A kernel USB disconnect with no controller event requires checking the
   USB path separately. Check the driver connection and device name.
 * If only callback intervals stretch, compare image, odometry and IMU
-  header times with `python3 tools/trace_sensor_gaps.py --seconds 60`.
+  header times with `python3 tools/diagnostics/trace_sensor_gaps.py --seconds 60`.
   A healthy stream can still arrive late. A queue overflow while images
   stall does not by itself imply a missing controller packet.
 
@@ -470,18 +470,18 @@ two transport profile messages at startup. For the original behavior set
 OPENVIO_LOCAL_TRANSPORT=0 before starting both the pipeline and probes.
 
 From the repository root with the same ROS domain as the running pipeline,
-use this Bash check. The [tracer](../../../tools/trace_sensor_gaps.py) uses the
+use this Bash check. The [tracer](../../../tools/diagnostics/trace_sensor_gaps.py) uses the
 same subscriptions as the timing experiment. It retains timing data only.
 The short probes may report missing topics during discovery.
 
 ```bash
 export ROS_LOCALHOST_ONLY=1
 logs=$(mktemp -d)
-python3 tools/trace_sensor_gaps.py --timing-only --seconds 54 > "$logs/main" &
+python3 tools/diagnostics/trace_sensor_gaps.py --timing-only --seconds 54 > "$logs/main" &
 observer=$!
 sleep 5
 for i in {1..10}; do
-    python3 tools/trace_sensor_gaps.py --timing-only --seconds 2.7 > "$logs/join-$i" || echo "Check join $i"
+    python3 tools/diagnostics/trace_sensor_gaps.py --timing-only --seconds 2.7 > "$logs/join-$i" || echo "Check join $i"
 done
 wait "$observer"
 cat "$logs/main"

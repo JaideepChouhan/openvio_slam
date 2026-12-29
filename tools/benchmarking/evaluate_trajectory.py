@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-tools/evaluate_trajectory.py
+tools/benchmarking/evaluate_trajectory.py
 =============================
 Evaluate trajectory accuracy against ground truth.
 
@@ -10,7 +10,7 @@ Metrics:
   RTE (Relative Trajectory Error): drift rate over fixed-length segments.
 
 Usage:
-    python3 tools/evaluate_trajectory.py \
+    python3 tools/benchmarking/evaluate_trajectory.py \
         --estimated traj_est.txt \
         --groundtruth traj_gt.txt
 
@@ -21,7 +21,7 @@ import argparse
 import numpy as np
 import sys
 import os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 
 
 def load_tum(path: str):

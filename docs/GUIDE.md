@@ -10,15 +10,15 @@ package inside the checkout has the same name as the repository.
 
 | Directory | Responsibility | First file to read |
 |---|---|---|
-| [openvio_slam](../openvio_slam/) | Runtime estimator and math | [Frame processing](../openvio_slam/ros/vio_node.py) |
-| [config](../config/) | Runtime parameters and sensor calibration | [Indoor15](../config/indoor15.yaml) |
-| [launch](../launch/) | ROS processes, parameters, topics and static transforms | [Full launch](../launch/openvio_slam.launch.py) |
-| [web_controller](../web_controller/) | Laptop dashboard, manual controller and phone camera | [Dashboard server](../web_controller/web_controller_node.py) · [Phone](../web_controller/static/phone/index.html) |
-| [Robot firmware](../robot_controller/robot_controller.ino) | Uno sensor and motor interface | [MPU recovery](../robot_controller/mpu_guard.h) |
-| [tools](../tools/) | Capture, calibration, replay, diagnostics and profiling | [Replay](../tools/benchmark_vio.py) |
-| [tests](../tests/) | Software checks, fixtures and hardware-only exercises | [Discovery rules](../pytest.ini) |
+| [openvio_slam](../openvio_slam) | Runtime estimator and math | [Frame processing](../openvio_slam/ros/vio_node.py) |
+| [config](../config) | Runtime parameters and sensor calibration | [Indoor15](../config/indoor15.yaml) |
+| [launch](../launch) | ROS processes, parameters, topics and static transforms | [Full launch](../launch/openvio_slam.launch.py) |
+| [web_controller](../web_controller) | Laptop dashboard, manual controller and phone camera | [Dashboard server](../web_controller/web_controller_node.py) · [Phone](../web_controller/static/phone/index.html) |
+| [firmware](../firmware/README.md) | Uno sensor and motor interface | [MPU recovery](../firmware/robot_controller/mpu_guard.h) |
+| [tools](../tools) | Capture, calibration, replay, diagnostics and profiling | [Replay](../tools/benchmark_vio.py) |
+| [tests](../tests) | Software checks, fixtures and hardware-only exercises | [Discovery rules](../pytest.ini) |
 | [docs](README.md) | Guides, evidence and historical designs | [Roadmap](roadmap/README.md) |
-| [resource](../resource/) | ROS package index marker | [Package manifest](../package.xml) |
+| [resource](../resource) | ROS package index marker | [Package manifest](../package.xml) |
 
 [package.xml](../package.xml) declares ROS dependencies and the
 `ament_cmake` build. [CMakeLists.txt](../CMakeLists.txt) installs the
@@ -31,25 +31,25 @@ covers Python libraries only. Build output belongs in the parent workspace.
 
 Follow a measurement in this order. The links point to source files.
 
-1. [IMU](../openvio_slam/imu/) maps device ticks to ROS time, buffers
+1. [IMU](../openvio_slam/imu) maps device ticks to ROS time, buffers
    samples, checks initialization and integrates to each camera time.
    Start with [the timeline](../openvio_slam/imu/timeline.py).
-2. [Frontend](../openvio_slam/frontend/) rectifies images, bounds queue
+2. [Frontend](../openvio_slam/frontend) rectifies images, bounds queue
    and feature work, detects ORB features and tracks with KLT.
-3. [Constraints](../openvio_slam/constraints/) decide when a velocity
+3. [Constraints](../openvio_slam/constraints) decide when a velocity
    correction is justified. A stationary classification and permission
    to make a correction are separate decisions.
-4. [Estimator](../openvio_slam/estimator/) propagates the IMU state,
+4. [Estimator](../openvio_slam/estimator) propagates the IMU state,
    maintains camera clones and applies MSCKF corrections. Compare
    [filter state](../openvio_slam/estimator/state.py) with the
    [metric output](../openvio_slam/estimator/metric_motion.py) when
    investigating a difference between replay and published odometry.
-5. [Mapping](../openvio_slam/map/) triangulates eligible observations.
-   [ROS](../openvio_slam/ros/) publishes poses, path and sparse points.
-   [Utilities](../openvio_slam/utils/) define rotation math and rig loading.
+5. [Mapping](../openvio_slam/map) triangulates eligible observations.
+   [ROS](../openvio_slam/ros) publishes poses, path and sparse points.
+   [Utilities](../openvio_slam/utils) define rotation math and rig loading.
 
-[Loop closure](../openvio_slam/loop_closure/) and
-[persistence](../openvio_slam/persistence/) contain development code.
+[Loop closure](../openvio_slam/loop_closure) and
+[persistence](../openvio_slam/persistence) contain development code.
 Their presence in the tree does not establish that the live launch
 closes loops or reloads a map.
 

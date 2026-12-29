@@ -1,4 +1,5 @@
 """Offline diagnostics for imu_capture.py recordings, independent of ROS."""
+import sys
 import argparse
 import operator
 import struct
@@ -8,10 +9,11 @@ from pathlib import Path
 
 import numpy as np
 
-if __package__:
-    from .imu_capture import HEADER
-else:
-    from imu_capture import HEADER
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+
+from tools.imu_capture import HEADER
 
 PAYLOAD = {0x55: struct.Struct("<I9f"), 0x56: struct.Struct("<I6B"),
            0x57: struct.Struct("<I8B2H")}

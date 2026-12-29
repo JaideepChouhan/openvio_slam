@@ -62,7 +62,7 @@ to the replay. Use `--control no-visual` for the feature ablation. The
 recordings and phone images stay local.
 
 ```bash
-python3 tools/metric_drift.py "$CACHE" config/uno_phone_rig.yaml \
+python3 tools/benchmarking/metric_drift.py "$CACHE" config/uno_phone_rig.yaml \
   baseline.npz candidate.npz --bag "$BAG" --motion
 ```
 
@@ -244,9 +244,9 @@ export OPENBLAS_NUM_THREADS=1 ROS_LOCALHOST_ONLY=1
 rig=config/uno_phone_rig.yaml
 python3 tools/benchmark_vio.py "$BAG" candidate.npz --warmup-ms 250 \
   --rig-yaml "$rig" --slam-yaml config/indoor15.yaml --trace-map --trace-zupt
-python3 tools/metric_drift.py "$CACHE" "$rig" baseline.npz candidate.npz \
+python3 tools/benchmarking/metric_drift.py "$CACHE" "$rig" baseline.npz candidate.npz \
   --bag "$BAG" --motion
-python3 tools/indoor_report.py candidate.npz --cache "$CACHE" --bag "$BAG"
+python3 tools/benchmarking/indoor_report.py candidate.npz --cache "$CACHE" --bag "$BAG"
 ```
 
 For the native loss test, add `--live-mask online.npz` as described in

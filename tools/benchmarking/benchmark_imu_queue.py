@@ -13,7 +13,7 @@ import time
 
 
 def measure(depth, start, seconds):
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     sys.path[:0] = [str(root), str(root / 'openvio_slam/ros')]
     import psutil
     import rclpy

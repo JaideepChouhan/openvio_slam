@@ -13,7 +13,7 @@ import sys
 import time
 
 # benchmark_vio initializes the replay ROS domain and native worker limits.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import benchmark_vio
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.estimator.msckf import MSCKF

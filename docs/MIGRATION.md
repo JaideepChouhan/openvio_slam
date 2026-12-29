@@ -33,3 +33,15 @@ installation, live run, offline replay, architecture, math, wiring and
 milestones. The previous README is available in the starting revision.
 The external camera bridge dependency and inconsistent license metadata
 are now explicit. No runtime behavior changed.
+
+## Phase 4 · Group utilities and firmware
+
+The [tool directory](../tools/README.md) lists the four stable commands
+and six groups. Supporting commands now include the group in their
+filesystem path. Existing flat Python imports still work. The sketch
+moved to [firmware](../firmware/README.md) with its guard header.
+The two files are byte-identical to the originals. Updated reports point
+to current paths. Historical documents retain legacy command examples.
+
+A clean staged checkout passed 237 Python tests, the Node phone scheduler,
+both native firmware tests and 14 CLI help checks. No board was flashed.

@@ -1,18 +1,19 @@
 """Compare causal body velocities against matched checkerboard endpoints."""
+import sys
 import argparse
 import json
 from pathlib import Path
 
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from scipy.spatial.transform import Rotation
 import yaml
 
-if __package__:
-    from .calibrate_rig import poses
-    from .estimate_time_offset import bag_messages
-else:
-    from calibrate_rig import poses
-    from estimate_time_offset import bag_messages
+from tools.calibrate_rig import poses
+from tools.estimate_time_offset import bag_messages
 
 
 def motion_support(time, windows, stamps, position):

@@ -185,10 +185,10 @@ point and reports missing components. Confirm the PIDs belong to one rig.
 The queue probes never send robot commands. Run each test separately.
 
 ```sh
-python3 tools/profile_pipeline.py --seconds 60
-python3 tools/profile_pipeline.py --seconds 60 --odom
-python3 tools/benchmark_imu_queue.py --seconds 30 --rounds 2
-python3 tools/trace_sensor_gaps.py --seconds 60
+python3 tools/benchmarking/profile_pipeline.py --seconds 60
+python3 tools/benchmarking/profile_pipeline.py --seconds 60 --odom
+python3 tools/benchmarking/benchmark_imu_queue.py --seconds 30 --rounds 2
+python3 tools/diagnostics/trace_sensor_gaps.py --seconds 60
 ```
 
 Use an unused ROS domain for the isolated motion replay. Replace the bag path
@@ -201,7 +201,7 @@ export ROS_DOMAIN_ID=87 OPENBLAS_NUM_THREADS=1 OPENVIO_CV_THREADS=1
 bag=../../turn_20261220_184732
 out=$(mktemp -d)
 python3 tools/benchmark_vio.py "$bag" "$out/ref.npz" --warmup-ms 250
-python3 tools/profile_mapping.py "$bag" "$out/profile.npz" --warmup-ms 250 --reference "$out/ref.npz"
+python3 tools/benchmarking/profile_mapping.py "$bag" "$out/profile.npz" --warmup-ms 250 --reference "$out/ref.npz"
 ```
 
 The staged snapshot passed 98 software tests and the phone scheduler test.

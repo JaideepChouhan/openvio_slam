@@ -13,11 +13,11 @@ checked both ends of GND, the existing 3.3 V supply, SDA and SCL. All
 four felt firm. No obvious loose connector or pin mismatch was found.
 The bundle was secured to the chassis with slack at both ends before
 reconnecting USB. The [Uno pinout](https://docs.arduino.cc/resources/pinouts/A000066-full-pinout.pdf)
-and the [sketch](../../../robot_controller/robot_controller.ino) identify A4 as SDA
+and the [sketch](../../../firmware/robot_controller/robot_controller.ino) identify A4 as SDA
 and A5 as SCL. This records the supply used on this rig only.
 
 The Uno sketch, 400 kHz bus clock, sensor ranges and calibration settings
-were unchanged. The [reader](../../../tools/imu_capture.py) listened at 115200 baud.
+were unchanged. The [reader](../../../tools/recording/imu_capture.py) listened at 115200 baud.
 No drive commands, camera, ROS pipeline or estimator were involved.
 Removing USB power, pressing the plugs into their existing sockets and
 securing the bundle happened together. These tests cannot assign causality
@@ -52,8 +52,8 @@ to the first complete packet in each file. The original windows are in
 the [baseline report](imu-only.md).
 
 ```bash
-python3 tools/imu_report.py "$file" --start 5 --end 65 --hold config/indoor15.yaml
-python3 tools/imu_report.py "$file" --start 5 --end 305 --hold config/indoor15.yaml
+python3 tools/diagnostics/imu_report.py "$file" --start 5 --end 65 --hold config/indoor15.yaml
+python3 tools/diagnostics/imu_report.py "$file" --start 5 --end 305 --hold config/indoor15.yaml
 ```
 
 ## Motion comparison — the fault remains
@@ -98,8 +98,8 @@ power and bus with one change per repeat before trusting it for driving.
 
 ```bash
 # Use the second secured capture, separately from the earlier rest file.
-python3 tools/imu_report.py "$repeat" --start 39 --end 86
-python3 tools/imu_report.py "$repeat" --start 168 --end 215
+python3 tools/diagnostics/imu_report.py "$repeat" --start 39 --end 86
+python3 tools/diagnostics/imu_report.py "$repeat" --start 168 --end 215
 ```
 
 ## Bus clock experiment
@@ -124,7 +124,7 @@ and 4465 ms on the 100 kHz boot. That is **1.494 s more startup time**
 in this comparison. The boot procedure reads 1,000 gyro samples before
 streaming. Slower transfers cost time even when the steady 100 Hz rate
 fits. Boot ticks exclude bootloader time, and the measurement does not
-directly measure sensor latency. In the [loop](../../../robot_controller/robot_controller.ino)
+directly measure sensor latency. In the [loop](../../../firmware/robot_controller/robot_controller.ino)
 the normal timestamp is taken before the read. A slower bus can change
 the delay to acquisition and packet delivery. Recheck camera–IMU timing
 before adopting a permanent bus change. The wire packet format and Pi
@@ -199,7 +199,7 @@ With all power disconnected, the operator traced AD0 to Uno GND and
 confirmed both ends felt firm with slack. Keep both ground leads in
 place. GND is the supply return and AD0 selects the address.
 
-The [Uno firmware](../../../robot_controller/robot_controller.ino) uses 0x68.
+The [Uno firmware](../../../firmware/robot_controller/robot_controller.ino) uses 0x68.
 The [MPU-6500 specification, section 6.2](https://product.tdk.com/system/files/dam/doc/product/sensor/mortion-inertial/imu/data_sheet/mpu-6500-datasheet2.pdf#page=30)
 describes how AD0 low selects 0x68 and high selects 0x69. A change to
 0x69 could leave 0x68 unanswered. The previous captures did not probe
@@ -283,10 +283,10 @@ Use the first valid IMU receipt as the time origin for window selection.
 
 ```bash
 arduino-cli compile --fqbn arduino:avr:uno \
-  --build-property compiler.cpp.extra_flags=-DOPENVIO_AD0_TEST robot_controller
+  --build-property compiler.cpp.extra_flags=-DOPENVIO_AD0_TEST firmware/robot_controller
 g++ -std=c++11 -Wall -Wextra -Werror -Itests/fake_avr -DOPENVIO_AD0_TEST \
   tests/uno_recovery.cpp -o /tmp/uno-ad0 && /tmp/uno-ad0
-python3 tools/imu_report.py "$file" --start 52 --end 82
+python3 tools/diagnostics/imu_report.py "$file" --start 52 --end 82
 ```
 
 The normal build omits all probing. Its 10,708 application bytes matched
@@ -373,6 +373,6 @@ recording. Use the same analyzer on each prior file with its own windows.
 ```bash
 for span in "5 65" "109 156" "177 247" "271 335"; do
   read -r start end <<< "$span"
-  python3 tools/imu_report.py "$file" --start "$start" --end "$end"
+  python3 tools/diagnostics/imu_report.py "$file" --start "$start" --end "$end"
 done
 ```

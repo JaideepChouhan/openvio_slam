@@ -41,7 +41,7 @@ average that gives about 0.165°/s prior standard deviation per axis.
 That allowed motion residuals to move a well-measured bias substantially.
 
 We decoded the [Uno captures](../06-reliability/wiring.md) using
-[imu_report.py](../../../tools/imu_report.py). For each axis we formed disjoint
+[imu_report.py](../../../tools/diagnostics/imu_report.py). For each axis we formed disjoint
 means of m consecutive rate samples. At T = m / 99.61 seconds, let
 A² be half the mean squared difference of adjacent block means.
 For white rate noise the equivalent density is A√T. For pure bias
@@ -117,13 +117,13 @@ Keep motor power off.
 
 For an offline correction breakdown use the same arguments as
 [benchmark_vio](../../../tools/benchmark_vio.py) with
-[heading_audit](../../../tools/heading_audit.py) as the entry point. For example,
+[heading_audit](../../../tools/benchmarking/heading_audit.py) as the entry point. For example,
 after sourcing ROS and the workspace, with a fresh output path and the
 original board bag, run the following.
 
 ```bash
 export ROS_DOMAIN_ID=91 OPENBLAS_NUM_THREADS=1
-python3 tools/heading_audit.py "$BAG" "$OUT" --warmup-ms 250 \
+python3 tools/benchmarking/heading_audit.py "$BAG" "$OUT" --warmup-ms 250 \
   --slam-yaml config/indoor15.yaml --rig-yaml config/uno_phone_rig.yaml --trace-map
-python3 tools/hold_report.py "$BAG" config/uno_phone_rig.yaml "$OUT" --seconds 15
+python3 tools/diagnostics/hold_report.py "$BAG" config/uno_phone_rig.yaml "$OUT" --seconds 15
 ```

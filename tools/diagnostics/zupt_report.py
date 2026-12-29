@@ -1,8 +1,14 @@
 """Audit stop decisions against nearby movement of a fixed calibration board."""
+import sys
+from pathlib import Path
 import argparse
 import json
 
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 
 
 class StopTrace:
@@ -80,7 +86,7 @@ def main():
             epoch = int(data['epoch_ns'])
         elif args.bag:
             from sensor_msgs.msg import Imu
-            from estimate_time_offset import bag_messages
+            from tools.estimate_time_offset import bag_messages
             epoch = next(bag_messages(args.bag, {'/imu': Imu}))[1]
         else:
             parser.error('Provide --bag for this cache')

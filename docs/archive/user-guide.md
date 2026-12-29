@@ -54,7 +54,7 @@ Before powering anything on, verify every item:
 
 Disconnect USB and motor power before rewiring. Use the printed terminal
 names on the boards. The illustrations show logical connections, and
-the physical layout can vary. The [Uno sketch](../../robot_controller/robot_controller.ino)
+the physical layout can vary. The [Uno sketch](../../firmware/robot_controller/robot_controller.ino)
 defines the PWM and direction pins. This rig uses M1 for the left track
 and M2 for the right. Check the [Cytron MDD20A datasheet, figures 1 and 3](https://cdn.robotshop.com/media/c/cyt/rb-cyt-287/pdf/cytron-20a-6v-30v-dual-dc-motor-driver-datasheet.pdf)
 for the signal ground, motor outputs and battery polarity. The driver

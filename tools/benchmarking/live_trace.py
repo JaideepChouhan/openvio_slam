@@ -1,16 +1,18 @@
 """Audit recorded source rates and export live /odom for metric_drift.py."""
+import sys
 import argparse
 import json
 from pathlib import Path
 
 import numpy as np
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from scipy.spatial.transform import Rotation
 import yaml
 
-if __package__:
-    from .estimate_time_offset import bag_messages
-else:
-    from estimate_time_offset import bag_messages
+from tools.estimate_time_offset import bag_messages
 
 
 def summarize(stamps, offset_ns):
