@@ -227,6 +227,7 @@ class OpenVIOSLAMNode(Node):
         if self._startup_s is not None and (type(self._startup_s) not in (int, float) or
                                              not .25 <= self._startup_s <= self._velocity_block_s):
             raise ValueError('Invalid visual_velocity_startup_s')
+        gyro_noise = im.get('gyro_noise', self.get_parameter('gyro_noise').value)
         return {
             'frontend': {
                 'n_features':     fe.get('n_features', self.get_parameter('n_features').value),
@@ -244,7 +245,8 @@ class OpenVIOSLAMNode(Node):
                 'pixel_noise':       es.get('pixel_noise', 1.0),
                 'chi2_threshold':    es.get('chi2_threshold', 0.95),
                 'attitude_confidence': es.get('attitude_confidence', 0.99),
-                'gyro_noise':        im.get('gyro_noise', self.get_parameter('gyro_noise').value),
+                'gyro_noise':        gyro_noise,
+                'static_gyro_noise': im.get('static_gyro_noise', gyro_noise),
                 'accel_noise':       im.get('accel_noise', self.get_parameter('accel_noise').value),
                 'gyro_bias_walk':    im.get('gyro_bias_walk', 0.0002),   # was 0.0001 - typical phone IMU
                 'accel_bias_walk':   im.get('accel_bias_walk', 0.0015), # was 0.221 - that default was ~100x too high
@@ -948,6 +950,7 @@ class OpenVIOSLAMNode(Node):
         wait_ms = 1000 * np.percentile(waits, 95) if waits else 0.
         n_feats = self._feature_mgr.n_active if self._feature_mgr else 0
         p = self._msckf.state.p_GI if self._initialized else np.zeros(3)
+        bias = np.degrees(self._msckf.state.b_g)
 
         motion = self._motion
         if motion is not None:
@@ -963,6 +966,7 @@ class OpenVIOSLAMNode(Node):
             f"Fused tracks: {self._msckf.fused_tracks} | "
             f"Metric flow: {motion is not None and motion.active} | "
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
+            f"Gyro bias xyz (deg/s): [{bias[0]:.4f}, {bias[1]:.4f}, {bias[2]:.4f}] | "
             f"Sync lag: {self._timeline.lag_ns / 1e6:.1f}ms | Sync rejects: {dict(self._timeline.rejected)} | "
             f"Drop: {dropped} | Queue P95: {wait_ms:.2f}ms | "
             f"Overflow: {overflow} Expired: {expired} Late kept: {retained} | "

@@ -76,6 +76,12 @@ class MSCKF:
         self._frame_count = 0
 
         self.sigma_g  = config.get('gyro_noise',      0.005)
+        # A stationary average does not include motion-model errors.
+        self.static_gyro_noise = config.get('static_gyro_noise', self.sigma_g)
+        if ('static_gyro_noise' in config and
+                (type(self.static_gyro_noise) not in (float, int)
+                 or not np.isfinite(self.static_gyro_noise) or self.static_gyro_noise <= 0)):
+            raise ValueError('static_gyro_noise must be finite and positive')
         self.sigma_a  = config.get('accel_noise',     0.05)
         self.sigma_bg = config.get('gyro_bias_walk',  0.0001)
         self.sigma_ba = config.get('accel_bias_walk', 0.001)
@@ -121,7 +127,7 @@ class MSCKF:
             # Bias random walk contributes T/3 relative to its window mean,
             # then ages until the first filter frame.
             age = initial.get('gyro_average_age_s', 0.)
-            variance = self.sigma_g**2 / duration + self.sigma_bg**2 * (duration/3 + age)
+            variance = self.static_gyro_noise**2 / duration + self.sigma_bg**2 * (duration/3 + age)
             self.state.P[9:12, 9:12] = np.eye(3) * variance
 
             if 'stationary_specific_force' in initial:

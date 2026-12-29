@@ -347,3 +347,24 @@ def test_placeholder_keeps_legacy_gain_without_guessing_from_rotation():
     f = MSCKF(dict(attitude_confidence=.99), reference.camera,
               dict(R_IC=np.eye(3), p_IC=np.zeros(3), placeholder=True))
     assert f.attitude_confidence == 1.
+
+
+def test_static_rate_density_only_controls_the_initial_gyro_average():
+    nominal = make_filter(gyro_noise=.005, gyro_bias_walk=2e-5)
+    measured = make_filter(gyro_noise=.005, static_gyro_noise=.00015,
+                           gyro_bias_walk=2e-5)
+    for f in (nominal, measured):
+        f.initialize_from(dict(q_GI=np.array([1., 0., 0., 0.]), gyro_average_s=3.,
+                               gyro_average_age_s=.5))
+    expected = .00015**2 / 3 + (1. + .5) * (2e-5)**2
+    np.testing.assert_allclose(measured.state.P[9:12, 9:12], np.eye(3) * expected)
+    assert nominal.state.P[9, 9] > 1000 * expected
+    np.testing.assert_array_equal(measured._noise_rate, nominal._noise_rate)
+    measured.propagate(np.zeros(3), np.array([0., 0., 9.81]), .01)
+    assert measured.state.P[9, 9] == pytest.approx(expected + (2e-5)**2 * .01, abs=1e-17)
+
+
+@pytest.mark.parametrize("bad", [True, None, 0., -.1, float("nan"), float("inf")])
+def test_invalid_stationary_density(bad):
+    with pytest.raises(ValueError, match='static_gyro_noise'):
+        make_filter(static_gyro_noise=bad)
