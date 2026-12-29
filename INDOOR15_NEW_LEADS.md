@@ -168,3 +168,125 @@ same alignment rule. Sideways RMS still rose from 3.94 to 10.67 cm
 and 2.60 to 12.35°. Forward RMS rose from 3.63 to 8.63 cm and 3.34
 to 12.06°. The motions and estimator histories differ. This comparison
 does not show that the replacement wires caused worse estimation.
+
+## Why the missing frames do not explain this result
+
+We started the estimator fresh inside each recording and replayed the
+full IMU stream. A second replay restricted eligible images to those
+with published live poses. This removed one image sideways and none
+forward. We evaluated all three traces on the exact same board stamps
+using the same alignment rule. That changes the endpoints slightly
+from the full live comparison above.
+
+![Live and replay errors on common frames. The two replay curves overlap while live heading error keeps increasing.](docs/indoor15-new-leads.png)
+
+| Motion and shared poses | Trace | Position RMS | Final error | Attitude RMS |
+|---|---|---:|---:|---:|
+| Sideways, 1,029 | Live | 11.91 cm | 14.80 cm | 14.89° |
+| | Fresh replay | 5.40 cm | 8.31 cm | 5.57° |
+| | Fresh replay with live image selection | 5.40 cm | 8.31 cm | 5.57° |
+| Forward, 1,036 | Live | 9.64 cm | 11.70 cm | 16.13° |
+| | Fresh replay | 3.10 cm | 3.51 cm | 1.27° |
+| | Fresh replay with live image selection | 3.10 cm | 3.51 cm | 1.27° |
+
+The dashed and orange curves overlap. Excluding the first 0, 125 or
+250 ms of images also produced identical shared-stamp scores within
+each recording. The sideways omission occurred about 60 seconds into
+the clip, after the errors had already separated. Forward had no
+missing camera stamps within the pose span. Recovering skipped frames
+would not address the main error in these two clips.
+
+Live VIO carried its state through earlier movements and rests. A
+fresh replay also changes scheduling and the history available for
+initialization. The mask reproduces frame selection, without replicating
+arrival timing, the previous state or its covariance. This comparison
+cannot isolate a single faulty update. Even the better forward replay
+missed the position targets.
+
+### Heading during the last 15 seconds at rest
+
+The [hold audit](tools/hold_report.py) measures the net rotation about
+world Z divided by the interval. Body-axis gyro measurements use a
+different frame. For the replay, the predicted rate uses mean gyro
+minus estimated bias rotated to world axes at the start of the hold.
+
+| Motion | Live output °/s | Replay output °/s | Replay internal filter °/s | Predicted replay residual °/s |
+|---|---:|---:|---:|---:|
+| Sideways | −0.152 | +0.241 | +0.244 | +0.244 |
+| Forward | −0.263 | +0.003 | +0.015 | +0.015 |
+
+During the sideways replay hold the mean measured body Z rate was
+−0.022°/s and estimated Z bias was −0.270°/s. The resulting residual
+explains the replay filter's continuing rotation. The live heading
+drifted the other way. Published odometry cannot tell us the live
+filter bias. Copying the replay value into live tuning would be unsafe.
+
+**Next experiment.** At 15 FPS, record the full sequence from startup
+through the first turn, both board translations and the final hold.
+Log gyro bias, raw and published orientation, angular corrections from
+visual and stationary updates, and the estimator timestamp. Use a bounded
+numeric trace. Replay the continuous recording and the same segments
+with fresh initialization. Find the first correction that separates
+the trajectories before changing gains, queues or the IMU interface.
+
+## Replay computation and sparse depth
+
+These are individual sequential runs with a 250 ms warmup. CPU is
+process CPU time divided by input duration, with 100% equal to one
+core. Per-image p95 is elapsed time in the replay image handler. Both
+exclude phone transport, JPEG decoding and the other live processes.
+The old room recording is used for both comparisons.
+
+| Scene | CPU %, old → new | Image p95 ms, old → new | Frames with ≥15 tracks | Median tracks | Map admissions, old → new |
+|---|---:|---:|---:|---:|---:|
+| Sideways | 16.85 → 15.23 | 21.73 → 19.58 | 99.90% | 70 | 1,264 → 1,172 |
+| Forward | 16.43 → 14.83 | 20.08 → 17.65 | 99.42% | 65 | 547 → 367 |
+| Room 1 | 15.68 → 14.67 | 18.53 → 19.19 | 98.69% | 80 | 485 → 114 |
+| Room 2 | 15.68 → 14.54 | 18.53 → 16.25 | 99.80% | 80 | 485 → 268 |
+
+All four passed the 50 ms replay p95 and 95% feature coverage targets.
+The first room pass still missed the live latency target. Admissions
+depend on motion, scene and duration. They count accepted points. They do not count
+unique landmarks or occupied voxels.
+
+| Board replay | Points scored | Reference range | Median absolute depth error, old → new | p90 error, old → new |
+|---|---:|---:|---:|---:|
+| Sideways | 360 | 0.57–0.62 m | 2.68 → 6.99% | 11.84 → 31.49% |
+| Forward | 66 | 0.39–0.59 m | 8.26 → 11.15% | 11.29 → 19.80% |
+
+Sideways missed the 20% p90 depth target. Forward missed the 10%
+median target. The reference ranges describe where scored points
+were observed. No reliable maximum mapping distance follows from these
+trials.
+
+## Reproduction
+
+Use the [baseline capture and replay commands](LIVE_INDOOR15.md#repeat-the-checks)
+at revision `587a67d` with a fresh output directory for each clip.
+Use a 40-second CPU profile for sideways and 60 seconds otherwise.
+The live session included an existing dashboard connection throughout
+the measured windows. Raw images and recordings remain local.
+
+For the additional startup comparison, use the baseline variables
+`BAG`, `OUT` and `rig` after generating the corner cache and live trace.
+The numbers 0, 125 and 250 control the initial image exclusion period
+in milliseconds. They do not change sensor synchronization.
+
+```bash
+for ms in 0 125 250; do
+  python3 tools/benchmark_vio.py "$BAG" "$OUT/start-$ms.npz" \
+    --slam-yaml config/indoor15.yaml --rig-yaml "$rig" \
+    --warmup-ms "$ms" --trace-map
+done
+python3 tools/metric_drift.py "$OUT/board.npz" "$rig" \
+  "$OUT"/start-{0,125,250}.npz "$OUT/live.npz" --bag "$BAG" --motion
+```
+
+Twelve focused tests passed on the tested revision. We also checked
+that the three startup scores agreed on the same poses, that all seven
+process groups were present and that their CPU totals agreed within
+rounding.
+
+```bash
+python3 -m pytest -q tests/test_{hold_report,metric_drift,metric_motion,pipeline_profile}.py
+```
