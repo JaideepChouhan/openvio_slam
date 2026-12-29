@@ -4,10 +4,10 @@ December 28, 2026 · Dell Latitude 7490 · i7-8650U · ROS 2 Jazzy · [tested co
 
 ## Test setup
 
-The same Uno, fixed landscape phone and [measured rig](config/uno_phone_rig.yaml)
+The same Uno, fixed landscape phone and [measured rig](../../../config/uno_phone_rig.yaml)
 were used with motor power disabled and the laptop on AC. Phone v9 on
 Developers Wi-Fi, 15 FPS selected. The relay reported 640×480 throughout
-the image path with no canvas turn. The [Indoor15 profile](config/indoor15.yaml)
+the image path with no canvas turn. The [Indoor15 profile](../../../config/indoor15.yaml)
 limits tracking to 80 features and 12 clones and display storage to 8,000
 points. VIO uses one OpenCV and one BLAS thread. JPEG frames pass through
 the TLS relay, rosbridge and camera bridge. Odometry, TF, path, map and
@@ -82,8 +82,8 @@ bad checksums, one successful MPU retry and three full recovery events.
 The last firmware record was `tick=384241 first=5 retry=5 who=ff power=ff gyro=ff accel=ff`.
 
 The local Arduino AVR Wire implementation defines code 5 as a timeout.
-The [firmware](robot_controller/robot_controller.ino) and
-[diagnostic format](SENSOR_GAPS.md) leave unread registers at FF. This
+The [firmware](../../../robot_controller/robot_controller.ino) and
+[diagnostic format](../../experiments/06-reliability/gaps.md) leave unread registers at FF. This
 locates a real failure on the Uno-to-MPU transaction path. It does not
 identify a particular wire, power rail or failed sensor. CPU load cannot
 explain that firmware error by itself.
@@ -129,7 +129,7 @@ samples can miss short peaks. PSS reached about 393 MiB during profiling.
 The still window had zero map growth. The run is too short for a
 long-term memory claim.
 
-The [previous 15 FPS live test](INDOOR15.md) measured 161.59% stationary
+The [previous 15 FPS live test](profile.md) measured 161.59% stationary
 and 141.94% lateral CPU. Lateral age p95 moved from 334 to 259 ms and
 the fraction of camera stamps without a pose from 2.18% to 0.76%.
 Different motion, competing workloads, capture lengths and clients make
@@ -137,7 +137,7 @@ these live runs unsuitable for attributing a CPU saving to one change.
 
 ## Accuracy on the live outputs
 
-Use the [motion audit](METRIC_MOTION.md) with one initial rigid
+Use the [motion audit](../../experiments/08-scale/motion.md) with one initial rigid
 alignment, no fitted scale and the rotating camera offset. The
 checkerboard was detected in 1,575 of 1,576 sideways images and all
 1,094 forward images. The table uses all live poses matched to a
@@ -164,7 +164,7 @@ replay warmup and identical stamps in both replays and the live output.
 This changes the evaluation interval slightly from the full live table.
 The previous version is `d539697` and the current one is `1764d93`.
 
-![Camera position and attitude errors over the two test recordings](docs/indoor15-live.png)
+![Camera position and attitude errors over the two test recordings](../../assets/plots/indoor15-live.png)
 
 | Motion | Shared poses | Version | RMS / final position error | Attitude RMS |
 |---|---:|---|---:|---:|
@@ -192,7 +192,7 @@ rate was −0.065°/s. Check the filter bias against that measured rate.
 | Live image mask | −0.545°/s | +0.480°/s | +0.480°/s | +0.480°/s |
 | Actual live poses | Unavailable | Unavailable | Unavailable | +0.120°/s |
 
-The [hold audit](tools/hold_report.py) rotates the mean gyro minus
+The [hold audit](../../../tools/hold_report.py) rotates the mean gyro minus
 mean estimated bias into the world frame at the start of the hold.
 It compares the Z component with the net rotation about world Z per
 second. The resulting residual predicts the replay drift within
@@ -223,7 +223,7 @@ drift. Separate distance and multi-depth validation are still needed.
 
 ## Where replay CPU time goes
 
-The [stage profiler](tools/profile_mapping.py) measures non-overlapping
+The [stage profiler](../../../tools/profile_mapping.py) measures non-overlapping
 calling-thread CPU times. Divide each stage total by the count of
 processed images to amortize occasional work across all images. IMU
 advance includes propagation, zero-velocity work and inertial integration
@@ -266,7 +266,7 @@ laptop result cannot predict Pi thermals or sustained capacity.
 
 ### Repeat the checks
 
-Follow [the live launch instructions](INDOOR15.md#reproduction) with
+Follow [the live launch instructions](profile.md#reproduction) with
 the hardware secured and motor power disabled. Keep the live dashboard
 client count and recorder load in the test notes. Use the measured rig
 and a confirmed stationary interval at the end. A bag for pose scoring

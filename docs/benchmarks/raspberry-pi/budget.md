@@ -49,7 +49,7 @@ scheduling and processing. It cannot isolate filter runtime. A full raw image
 subscriber can add significant copying and callback delay. These windows
 had different workloads. For the lighter window, two estimator log snapshots
 45 s apart showed 1,096 processed images and 19 queue drops, about 1.7% of
-processed plus dropped images. This exceeds our [earlier laptop goal](OPTIMIZATION_LOG.md)
+processed plus dropped images. This exceeds our [earlier laptop goal](../../experiments/01-compute/optimizations.md)
 of less than 1%. Average throughput alone hides those spikes.
 
 ## What increasing the IMU queue costs
@@ -80,7 +80,7 @@ can carry about 28.5 KiB more serialized payload. Middleware metadata,
 allocation and alignment add overhead. Depth 100 had 101 and 115 KiB higher
 process PSS in the two pairs. These differences include process variation.
 The separate 300-sample timeline and the image queue did not grow. See the
-[controlled reset experiments](SENSOR_GAPS.md) for the effects on VIO.
+[controlled reset experiments](../../experiments/06-reliability/gaps.md) for the effects on VIO.
 
 ## Where map density enters the budget
 

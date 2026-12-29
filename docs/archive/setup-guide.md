@@ -1,3 +1,5 @@
+> **Historical guide.** Use the [current documentation](../README.md) for wiring, build and run instructions. The commands and pin assignments below reflect an earlier setup.
+
 # OpenVIO-SLAM — Setup Guide
 
 ## Prerequisites

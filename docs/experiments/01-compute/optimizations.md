@@ -1,6 +1,6 @@
 # VIO optimization log
 
-Follow-up to the [initial computation audit](COMPUTATION_REPORT.md). The audit timed a short segment. Here we replay the **whole usable recording**, including startup, before drawing conclusions. The original code is [52a5f2b](https://github.com/JaideepChouhan/openvio_slam/tree/52a5f2b).
+Follow-up to the [initial computation audit](baseline.md). The audit timed a short segment. Here we replay the **whole usable recording**, including startup, before drawing conclusions. The original code is [52a5f2b](https://github.com/JaideepChouhan/openvio_slam/tree/52a5f2b).
 
 ## Plan and acceptance criteria
 
@@ -97,7 +97,7 @@ Both revisions accepted the same 180 tracks and rejected the same 12. Position R
 
 ## 07 · Camera bursts and live deployment
 
-The [frame queue](openvio_slam/frontend/frame_queue.py) retains at most two images. A short burst now preserves order. When two frames are pending and the older frame has already waited over 25 ms, the worker skips it. Overflow evicts the oldest, preserving the latest input. The 25 ms budget is a tuning choice for this 15 Hz stream. It does not cap the delay of a lone frame. The new queue P95 measures local callback-to-worker wait over the most recent 150 processed images. It excludes camera exposure, network delay and DDS backlog.
+The [frame queue](../../../openvio_slam/frontend/frame_queue.py) retains at most two images. A short burst now preserves order. When two frames are pending and the older frame has already waited over 25 ms, the worker skips it. Overflow evicts the oldest, preserving the latest input. The 25 ms budget is a tuning choice for this 15 Hz stream. It does not cap the delay of a lone frame. The new queue P95 measures local callback-to-worker wait over the most recent 150 processed images. It excludes camera exposure, network delay and DDS backlog.
 
 This change can alter the frames used live. It leaves sequential replay unchanged because the replay deliberately bypasses the queue. Separate tests use a controlled clock to exercise ordering, overflow and stale predecessor rejection.
 

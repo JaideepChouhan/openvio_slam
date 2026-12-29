@@ -5,7 +5,7 @@ the link between the Uno and the IMU even with the camera and VIO off.
 Nine outages recovered automatically. The tenth stopped the stream.
 The next milestone is reliable sensor delivery during motion.
 
-![Angular speed and specific force with missing intervals shaded](docs/imu-motion-faults.png)
+![Angular speed and specific force with missing intervals shaded](../../assets/plots/imu-motion-faults.png)
 
 ## Isolate the failure
 
@@ -50,10 +50,10 @@ readings. These are firmware outputs before ROS scaling, not ADC counts.
 | 176758 | 5 / 5 | 44.08 | 492 |
 | 177531 | 6 / 5 | 16.90 | Still silent when closed |
 
-In the [Uno sketch](robot_controller/robot_controller.ino), a failed
+In the [Uno sketch](../../../robot_controller/robot_controller.ino), a failed
 sample stops the motors and triggers a checked retry. The installed AVR
 Wire library defines 5 as timeout and 2 as address NACK. The
-[guard](robot_controller/mpu_guard.h) defines 6 as short read and 32
+[guard](../../../robot_controller/mpu_guard.h) defines 6 as short read and 32
 as a range mismatch. The first nine faults timed out on the register
 selection for the sample burst. The last returned a short read. Eight
 retry probes timed out and one got an address NACK.
@@ -102,8 +102,8 @@ an 11 ms maximum interval on the device.
 | With Indoor15 visual velocity calibration (m/s²) | 9.7512 | 9.7490 |
 | Integrated gyro along estimated up | −0.97° | −0.56° |
 
-The last two acceleration rows simulate the [publisher](launch/openvio_slam.launch.py)
-and the [local velocity profile](config/indoor15.yaml) offline. Apply the
+The last two acceleration rows simulate the [publisher](../../../launch/openvio_slam.launch.py)
+and the [local velocity profile](../../../config/indoor15.yaml) offline. Apply the
 publisher gain first, subtract the fitted offset, then apply the local
 gain. The resulting force is roughly 0.06 m/s² below the configured
 9.81 in both holds. The global IMU calibration remains disabled. A single
@@ -122,7 +122,7 @@ of 0.487° and 0.416°. Subtracting an extra gyro mean from the first three
 seconds changed them to 0.346° and 0.634°. Short-window bias subtraction
 helped once and hurt once. This checks tilt only. The vertical integral in
 the table is an approximate drift indicator, not a measured heading.
-The [earlier replay](LIVE_INDOOR15.md) still shows a separate filter
+The [earlier replay](../../benchmarks/indoor15/dec-28.md) still shows a separate filter
 issue where different image selections changed estimated bias on the
 same gyro data.
 

@@ -90,7 +90,7 @@ The shorter trajectory hides this regression if comparing whole-run peaks.
 The first state arrived about 10 s into this bag. Rotation RMS against
 tracked bearings changed from 1.09830° to 1.09825° on 821 common turn
 pairs and 0.58224° to 0.58661° on 816 repeat pairs. Scoring used the
-rounded first R_IC in [the timing report](TIMESTAMP_SYNC.md). Both
+rounded first R_IC in [the timing report](../02-timing/synchronization.md). Both
 metrics share imagery with VIO. No external position reference was available.
 
 Run from each checkout with ROS sourced and the bags stored locally.
@@ -116,7 +116,7 @@ transitions and checked within-hold scatter, peak rate and sample gaps.
 The offline hand-hold rate limit is 0.10 rad/s. The startup limit remains
 stricter because startup must estimate gyro bias at rest.
 
-[Mean vectors and window quality](tests/data/imu_holds_20261226.csv)
+[Mean vectors and window quality](../../../tests/data/imu_holds_20261226.csv)
 use seconds from the first IMU header. Scatter is the root sum of the
 three acceleration variances in m/s² and angular rate is in rad/s.
 The complete recording had four gaps of 275, 275, 378 and 275 ms. None
@@ -265,7 +265,7 @@ at one pose can hide a large additive Z offset there. It also scales
 changes in acceleration as the body tilts. The rig solver estimates a
 constant bias, so it can absorb an offset, but the scale error remains.
 
-Using the [ten recorded poses](tests/data/imu_holds_20261226.csv),
+Using the [ten recorded poses](../../../tests/data/imu_holds_20261226.csv),
 fit on six and measure gravity magnitude RMS error on the other four.
 Correction is `(a_published − b) × s`. The offset is in published m/s².
 
@@ -276,7 +276,7 @@ Correction is `(a_published − b) × s`. The offset is in published m/s².
 | Firmware gain with fitted offset | 0.148845, 0.059364, 0.691486 | 1/0.9405 | 0.01918 |
 | Joint sphere | 0.141228, 0.077769, 0.772646 | 1.071323 | 0.00829 |
 
-Use the [rig extraction caches](RIG_CALIBRATION.md) with 23 mm squares
+Use the [rig extraction caches](../04-rig/extrinsics.md) with 23 mm squares
 and the approximate ruler vector in IMU axes. Run from the checkout.
 
 ```bash
@@ -285,7 +285,7 @@ OPENBLAS_NUM_THREADS=1 python3 tools/check_gravity.py \
   --publisher-gain 0.9405 --arm-mm -16 50 100
 ```
 
-The [diagnostic](tools/check_gravity.py) uses the same per-run hand-eye
+The [diagnostic](../../../tools/check_gravity.py) uses the same per-run hand-eye
 rotation, delay and gyro path for every model. First, allow gravity and
 a constant bias to float in the lever-arm fit. Then independently fix
 gravity at 9.81 opposite the mean of the first two seconds of rotated
@@ -318,7 +318,7 @@ rotation around the sensor, the sampled force is
 `f₁ = −R₁ᵀ g`. The old acceleration `R₀ f₁ + g` leaks gravity into
 translation. With exact samples, 1 rad/s pitch for 1 second at 100 Hz
 produced 49.05 mm of false displacement. Pairing `R₁ f₁ + g` reduced
-that to below 1e−12 m in [the regression test](tests/test_gravity.py).
+that to below 1e−12 m in [the regression test](../../../tests/test_gravity.py).
 This is a first-order integration rule. Gyro noise remains discretized
 to first order. Neither physical sensor latency nor interpolation error
 is removed by this identity.
@@ -338,7 +338,7 @@ no effect on our recordings, which also used 9.81.
 
 ### Reproduce the candidate without changing the robot
 
-Copy [slam.yaml](config/slam.yaml) to a trial file. Replace these two
+Copy [slam.yaml](../../../config/slam.yaml) to a trial file. Replace these two
 keys **inside the existing imu section** for the recorded Uno and its
 0.9405 publisher gain only.
 
@@ -381,7 +381,7 @@ and the lever arm.
 
 ### Score only matching board views
 
-[Metric drift scoring](tools/metric_drift.py) matches image stamps exactly
+[Metric drift scoring](../../../tools/metric_drift.py) matches image stamps exactly
 and uses the recorded lens model. Transform the IMU pose to the lens center
 with the same reference arm (−16, 50, 100) mm and first-fit rotation in
 every trace. Estimate rotation and translation over the first half second.

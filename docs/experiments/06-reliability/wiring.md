@@ -1,6 +1,6 @@
 # Wiring check and repeat IMU benchmark · 28 December 2026
 
-We repeated the [standalone IMU experiment](IMU_ONLY.md) after checking
+We repeated the [standalone IMU experiment](imu-only.md) after checking
 four of the five IMU jumper leads. The original run lost the stream
 during hand movement. Before changing bus speed or firmware we tested
 whether securing the existing leads was enough.
@@ -13,11 +13,11 @@ checked both ends of GND, the existing 3.3 V supply, SDA and SCL. All
 four felt firm. No obvious loose connector or pin mismatch was found.
 The bundle was secured to the chassis with slack at both ends before
 reconnecting USB. The [Uno pinout](https://docs.arduino.cc/resources/pinouts/A000066-full-pinout.pdf)
-and the [sketch](robot_controller/robot_controller.ino) identify A4 as SDA
+and the [sketch](../../../robot_controller/robot_controller.ino) identify A4 as SDA
 and A5 as SCL. This records the supply used on this rig only.
 
 The Uno sketch, 400 kHz bus clock, sensor ranges and calibration settings
-were unchanged. The [reader](tools/imu_capture.py) listened at 115200 baud.
+were unchanged. The [reader](../../../tools/imu_capture.py) listened at 115200 baud.
 No drive commands, camera, ROS pipeline or estimator were involved.
 Removing USB power, pressing the plugs into their existing sockets and
 securing the bundle happened together. These tests cannot assign causality
@@ -49,7 +49,7 @@ that matters for the communication fault is motion.
 
 Reproduce the two secured windows with the saved capture. Times refer
 to the first complete packet in each file. The original windows are in
-the [baseline report](IMU_ONLY.md).
+the [baseline report](imu-only.md).
 
 ```bash
 python3 tools/imu_report.py "$file" --start 5 --end 65 --hold config/indoor15.yaml
@@ -64,7 +64,7 @@ The first secured capture closed after its 20-minute timer. It recorded
 samples above 10°/s. It was not a full motion test. Both movement repeats
 below used a fresh serial session without restarting between them.
 
-![Angular speed and missing data before and after securing the jumpers](docs/imu-wiring.png)
+![Angular speed and missing data before and after securing the jumpers](../../assets/plots/imu-wiring.png)
 
 | 47 s receipt window | Original 128–175 | Secured 1, 39–86 | Secured 2, 168–215 |
 |---|---:|---:|---:|
@@ -124,7 +124,7 @@ and 4465 ms on the 100 kHz boot. That is **1.494 s more startup time**
 in this comparison. The boot procedure reads 1,000 gyro samples before
 streaming. Slower transfers cost time even when the steady 100 Hz rate
 fits. Boot ticks exclude bootloader time, and the measurement does not
-directly measure sensor latency. In the [loop](robot_controller/robot_controller.ino)
+directly measure sensor latency. In the [loop](../../../robot_controller/robot_controller.ino)
 the normal timestamp is taken before the read. A slower bus can change
 the delay to acquisition and packet delivery. Recheck camera–IMU timing
 before adopting a permanent bus change. The wire packet format and Pi
@@ -194,12 +194,12 @@ despite one 56.29 ms laptop arrival interval. The reader was closed.
 ## Follow-up check of the fifth wire
 
 The original inspection covered VCC, GND, SDA and SCL. It missed the
-separate AD0 jumper shown in the [corrected diagram](docs/robot-wiring.png).
+separate AD0 jumper shown in the [corrected diagram](../../assets/diagrams/robot-wiring.png).
 With all power disconnected, the operator traced AD0 to Uno GND and
 confirmed both ends felt firm with slack. Keep both ground leads in
 place. GND is the supply return and AD0 selects the address.
 
-The [Uno firmware](robot_controller/robot_controller.ino) uses 0x68.
+The [Uno firmware](../../../robot_controller/robot_controller.ino) uses 0x68.
 The [MPU-6500 specification, section 6.2](https://product.tdk.com/system/files/dam/doc/product/sensor/mortion-inertial/imu/data_sheet/mpu-6500-datasheet2.pdf#page=30)
 describes how AD0 low selects 0x68 and high selects 0x69. A change to
 0x69 could leave 0x68 unanswered. The previous captures did not probe
@@ -332,7 +332,7 @@ change bus hardware, pull-ups, sampling and timing all at once.
 
 ### Three motion runs with the replacement leads
 
-![IMU timing and forward-axis specific force for three hand motion trials](docs/imu-new-leads.png)
+![IMU timing and forward-axis specific force for three hand motion trials](../../assets/plots/imu-new-leads.png)
 
 All **34,252 valid IMU samples** in the 343.85 s capture were 10 or 11 ms
 apart on the Uno clock (99.61 Hz). There were no AA 56 fault events,

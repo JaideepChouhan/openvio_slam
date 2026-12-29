@@ -4,8 +4,8 @@
 
 The robot could end near its starting position simply by estimating too
 little motion in both directions. Measure displacement during motion as
-well as the final error. These tests use the [Indoor15](INDOOR15.md)
-recordings and the IMU-anchored [frame-selection baseline](FRAME_SELECTION.md)
+well as the final error. These tests use the [Indoor15](../../benchmarks/indoor15/profile.md)
+recordings and the IMU-anchored [frame-selection baseline](../09-frames/selection.md)
 at `d539697`. Only the native clip was recorded at the 15 FPS setting.
 Both older clips were paced down to 15 Hz. All use 250 ms warmup.
 
@@ -56,7 +56,7 @@ These results do not identify a single faulty Kalman equation. They
 motivate testing the existing flow scale directly while preserving the
 filter for comparison.
 
-To repeat the audit, follow the [replay instructions](FRAME_SELECTION.md)
+To repeat the audit, follow the [replay instructions](../09-frames/selection.md)
 using the corresponding checkout and local recordings. Add `--trace-zupt`
 to the replay. Use `--control no-visual` for the feature ablation. The
 recordings and phone images stay local.
@@ -68,7 +68,7 @@ python3 tools/metric_drift.py "$CACHE" config/uno_phone_rig.yaml \
 
 ## Experimental short-range output
 
-Enabled in [Indoor15](config/indoor15.yaml) only. The standard profile
+Enabled in [Indoor15](../../../config/indoor15.yaml) only. The standard profile
 keeps filter odometry. Keep the phone at 15 FPS, the original rigid mount,
 the calibrated time shift, 640×480, 80 active features, 12 clones and one
 thread each for OpenCV and BLAS. No checkerboard coordinates, distances
@@ -80,7 +80,7 @@ or future observations enter the estimator.
    endpoint. Enable the existing endpoint force rotation and corresponding
    state transition. This choice alone leaves substantial drift.
 2. **Use short blocks while acquiring scale.** Reuse the existing
-   [observer](VISUAL_VELOCITY.md). The first usable fit needs multiple
+   [observer](../07-motion/visual-velocity.md). The first usable fit needs multiple
    changes of velocity seen by both KLT and the accelerometer. Start with
    0.30 s blocks, then use 0.70 s for stability. Native, older sideways
    and forward first fits moved from 5.20, 10.34 and 7.42 s to 4.73,
@@ -117,7 +117,7 @@ or future observations enter the estimator.
    count rose from 51 to 107. The existing admission and queue checks stay
    in place. The display cloud can contain repeated observations.
 
-[MetricMotion](openvio_slam/estimator/metric_motion.py) supplies odometry,
+[MetricMotion](../../../openvio_slam/estimator/metric_motion.py) supplies odometry,
 TF, path and display geometry. It never writes these estimates into the
 filter. Reusing the same tracks as another independent measurement would
 double-count evidence. Replay stores published kinematics in `states`,
@@ -250,9 +250,9 @@ python3 tools/indoor_report.py candidate.npz --cache "$CACHE" --bag "$BAG"
 ```
 
 For the native loss test, add `--live-mask online.npz` as described in
-[frame selection](FRAME_SELECTION.md). This removes recorded poses by
+[frame selection](../09-frames/selection.md). This removes recorded poses by
 timestamp and cannot simulate every live delay. To isolate the output
 layer on the current endpoint filter, set `estimator.metric_motion` to
 false in a profile copy or inspect `filter_states` in the same replay.
-Keep the [Indoor15 acceptance plan](INDOOR15.md) at 15 FPS. An independent
+Keep the [Indoor15 acceptance plan](../../benchmarks/indoor15/profile.md) at 15 FPS. An independent
 measured room trajectory and a live Pi run are still required.

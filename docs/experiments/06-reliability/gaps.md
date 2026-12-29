@@ -42,7 +42,7 @@ was enlarged. The timeline still requires both bounding IMU samples and
 rejects the same physical gaps. Reset logs name the cause, duration and
 counts. A subscriber gap alone cannot identify the physical device at fault.
 
-A separate [benchmark instance](tools/benchmark_gaps.py) listened to live
+A separate [benchmark instance](../../../tools/benchmark_gaps.py) listened to live
 stationary sensors. It ran the image worker and estimator, suppressed test
 pose, TF and map output, and paused only its own ROS executor. Each trial
 allowed five seconds after resuming. The earlier code was from `8807a75`.
@@ -124,7 +124,7 @@ python3 tools/trace_sensor_gaps.py --seconds 180
 
 ### Motion checks
 
-The [regression tests](tests/test_gap_recovery.py) include a synthetic rig
+The [regression tests](../../../tests/test_gap_recovery.py) include a synthetic rig
 with an initial x position of 3 m, velocity 1 m/s and yaw rate 0.2 rad/s.
 After a 965 ms interruption the filter reached 3.965 m and 0.193 rad.
 It ignored stale stationary evidence, preserved the inertial covariance
@@ -148,7 +148,7 @@ fallback, so neither supplies independent ground truth.
 
 ### Live observation
 
-The [passive observer](tools/trace_sensor_gaps.py) compares source stamps
+The [passive observer](../../../tools/trace_sensor_gaps.py) compares source stamps
 with monotonic callback spacing. It stores timestamps only. Its own queue
 can also be delayed. Correlate its reports with the estimator log and USB
 diagnostics before inferring losses.
@@ -188,7 +188,7 @@ driver owned the port. No motor commands or firmware changes were needed.
 
 ### Reproduce at the source boundary
 
-During the [IMU holds](IMU_CALIBRATION.md), 69,400 messages covered
+During the [IMU holds](../05-imu/calibration.md), 69,400 messages covered
 697.85 s. An independent subscriber recorded the ROS IMU header and
 host arrival time for every message. The driver reconstructs headers from
 the Uno millisecond clock, slewing the offset at most 0.1 ms per read.
@@ -325,7 +325,7 @@ We therefore cannot attribute their clean timing to the retry code.
 The laptop had restarted and the physical USB port changed from 1-3 to
 1-2 between sessions.
 
-The independent [gap tracer](tools/trace_sensor_gaps.py) observed up to
+The independent [gap tracer](../../../tools/trace_sensor_gaps.py) observed up to
 343.46 ms between IMU callbacks during its 48 s run. Header spacing
 never exceeded 11.1 ms. The tracer saw 4,772 messages in order and
 a 16.8 ms p95 sample age. The odometry callback interval reached
@@ -452,15 +452,15 @@ bound nor accuracy in motion.
 
 ### What ships and how to check it
 
-The [IMU profile](config/imu_loopback.xml) sends small messages over UDPv4
-on 127.0.0.1. The [VIO profile](config/vio_loopback.xml) retains shared
+The [IMU profile](../../../config/imu_loopback.xml) sends small messages over UDPv4
+on 127.0.0.1. The [VIO profile](../../../config/vio_loopback.xml) retains shared
 memory for images and sets the port health check to 90 ms, down from the
 installed 1,000 ms default. This setting does not impose a delivery deadline.
 Both profiles restrict IP traffic to loopback. We verified loopback-only
 IMU sockets. Setting FASTDDS_BUILTIN_TRANSPORTS alone still left shared
 memory active on this Jazzy localhost setup.
 
-[Profile selection](openvio_slam/utils/local_transport.py) runs before ROS
+[Profile selection](../../../openvio_slam/utils/local_transport.py) runs before ROS
 initialization in these two executables and the tracer. It requires local
 discovery (ROS_LOCALHOST_ONLY=1 or ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
 on Jazzy with rmw_fastrtps_cpp. It preserves the ROS domain and skips
@@ -470,7 +470,7 @@ two transport profile messages at startup. For the original behavior set
 OPENVIO_LOCAL_TRANSPORT=0 before starting both the pipeline and probes.
 
 From the repository root with the same ROS domain as the running pipeline,
-use this Bash check. The [tracer](tools/trace_sensor_gaps.py) uses the
+use this Bash check. The [tracer](../../../tools/trace_sensor_gaps.py) uses the
 same subscriptions as the timing experiment. It retains timing data only.
 The short probes may report missing topics during discovery.
 

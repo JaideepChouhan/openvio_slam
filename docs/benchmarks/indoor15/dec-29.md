@@ -4,7 +4,7 @@ December 29, 2026 · Dell Latitude 7490 · i7-8650U · ROS 2 Jazzy
 
 **Keep the 15 FPS ceiling.** The IMU passed this manual
 test, including the scene change that interrupted the previous run.
-Live camera position and attitude missed the [project targets](INDOOR15.md)
+Live camera position and attitude missed the [project targets](profile.md)
 in both directions. The first room pass also missed the rate and latency
 targets. The repeat met them. The estimator still needs work before a
 motor-powered navigation trial.
@@ -13,15 +13,15 @@ motor-powered navigation trial.
 
 We replaced the five individual jumper leads for power, ground, SDA, SCL
 and AD0 ground. The same Uno and IMU ran at 400 kHz I²C, 115200 baud USB
-serial and a 100 Hz sample target. The [standalone test](IMU_WIRING.md)
+serial and a 100 Hz sample target. The [standalone test](../../experiments/06-reliability/wiring.md)
 had already passed with these leads. This test adds the full camera,
 estimator, mapping and dashboard load.
 
-The [December 28 baseline](LIVE_INDOOR15.md) used the same laptop on AC,
+The [December 28 baseline](dec-28.md) used the same laptop on AC,
 calibrated landscape phone, v9 page at 15 FPS, 640×480 frames, fixed
 8×6 inner-corner checkerboard with 23 mm squares and motor power off.
-The estimator, [Indoor15 limits](config/indoor15.yaml) and
-[rig calibration](config/uno_phone_rig.yaml) are unchanged between
+The estimator, [Indoor15 limits](../../../config/indoor15.yaml) and
+[rig calibration](../../../config/uno_phone_rig.yaml) are unchanged between
 `1764d93` and [the retest revision](https://github.com/JaideepChouhan/openvio_slam/tree/587a67d).
 We requested three manual out-and-back cycles per scene. The requested
 6 cm sideways and 10 cm forward distances are instructions only.
@@ -144,7 +144,7 @@ Keep the current 80 tracks, 12 clones and 8,000 display point cap.
 ## Pose accuracy on the live outputs
 
 We detected all 1,095 sideways and 1,094 forward checkerboards.
-The [metric audit](tools/metric_drift.py) compares accepted board poses
+The [metric audit](../../../tools/metric_drift.py) compares accepted board poses
 against published odometry, including the rotating camera offset.
 It uses one rigid alignment over the first half second, no fitted
 scale and a final half-second mean error vector. The board reference
@@ -178,7 +178,7 @@ forward. We evaluated all three traces on the exact same board stamps
 using the same alignment rule. That changes the endpoints slightly
 from the full live comparison above.
 
-![Live and replay errors on common frames. The two replay curves overlap while live heading error keeps increasing.](docs/indoor15-new-leads.png)
+![Live and replay errors on common frames. The two replay curves overlap while live heading error keeps increasing.](../../assets/plots/indoor15-new-leads.png)
 
 | Motion and shared poses | Trace | Position RMS | Final error | Attitude RMS |
 |---|---|---:|---:|---:|
@@ -205,7 +205,7 @@ missed the position targets.
 
 ### Heading during the last 15 seconds at rest
 
-The [hold audit](tools/hold_report.py) measures the net rotation about
+The [hold audit](../../../tools/hold_report.py) measures the net rotation about
 world Z divided by the interval. Body-axis gyro measurements use a
 different frame. For the replay, the predicted rate uses mean gyro
 minus estimated bias rotated to world axes at the start of the hold.
@@ -261,7 +261,7 @@ trials.
 
 ## Reproduction
 
-Use the [baseline capture and replay commands](LIVE_INDOOR15.md#repeat-the-checks)
+Use the [baseline capture and replay commands](dec-28.md#repeat-the-checks)
 at revision `587a67d` with a fresh output directory for each clip.
 Use a 40-second CPU profile for sideways and 60 seconds otherwise.
 The live session included an existing dashboard connection throughout

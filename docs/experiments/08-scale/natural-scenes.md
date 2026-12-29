@@ -5,7 +5,7 @@
 Freeze the estimator at [8a2de53](https://github.com/JaideepChouhan/openvio_slam/commit/8a2de539e3e1debf9dc0f63bbd44eaf49e3e14fd).
 Use the same 0.7 s observer blocks, startup logic, measured mount, observer-only
 accelerometer correction and −45.764903 ms shift as in the
-[development replays](VISUAL_VELOCITY.md#reproduction-and-operating-limits).
+[development replays](../07-motion/visual-velocity.md#reproduction-and-operating-limits).
 Keep the camera at 640 × 480, one OpenCV thread and one BLAS thread.
 Keep motor power off. Use new motion data and retain all completed trials,
 including loss of tracking. Do not adjust parameters in response to the scores.
@@ -27,7 +27,7 @@ board recording compare two replays of the same input.
    how much image area is excluded. This is a feature exclusion test,
    not a physically target-free scene.
 
-Score exact endpoints using the same [scorer](tools/velocity_report.py).
+Score exact endpoints using the same [scorer](../../../tools/velocity_report.py).
 Compare coverage, first available block after filter initialization,
 motion-only coverage, velocity error, alignment and speed ratio. Include
 a paired comparison on common windows if their timestamps overlap.
@@ -55,7 +55,7 @@ resets. Warmup and the IMU right-endpoint requirement explain the reduction.
 
 ### Check the scene before scoring
 
-The [parallax check](tools/check_parallax.py) samples disjoint image pairs
+The [parallax check](../../../tools/check_parallax.py) samples disjoint image pairs
 250–350 ms apart, removes the integrated camera rotation and selects pairs
 with at least 4 px horizontal board motion dominating vertical motion.
 Outside the exclusion region it tracks up to 250 points with a 1 px
@@ -73,7 +73,7 @@ foreground objects.
 
 ### What changes when the target is unavailable?
 
-The [replay harness](tools/natural_replay.py) fits a planar homography
+The [replay harness](../../../tools/natural_replay.py) fits a planar homography
 in rectified pixels per frame, extends the inner corners by one square
 on each side and takes a single convex hull over the entire clip with
 a 16 px margin. It rejects missing board detections. The fixed mask
@@ -150,7 +150,7 @@ seconds overlapped observer windows, **41.4%**. Time from the first active
 bin to first output was **15.94 s**. Output intervals include past motion
 and become available only at their end.
 
-The [audit](tools/natural_replay.py) found 22 completed three-block
+The [audit](../../../tools/natural_replay.py) found 22 completed three-block
 comparisons from the start of activity through the first output.
 
 * 19 fell at or below the visual change threshold of 0.03/s. Some were
@@ -207,7 +207,7 @@ these runs turns them into development data.
 ## Reproduce the measurements
 
 Use the sourced ROS workspace from the repository root and the same
-[trial and mount settings](VISUAL_VELOCITY.md#reproduction-and-operating-limits)
+[trial and mount settings](../07-motion/visual-velocity.md#reproduction-and-operating-limits)
 for these local recordings only. The harness invokes the checkout's
 benchmark node. It does not alter the robot or its configuration.
 
@@ -231,6 +231,6 @@ with fresh output paths. Use the same original board cache. For timing
 run without `--audit`. The diagnostics add work to the block callback.
 The parallax tool prints pair count followed by medians of absolute
 horizontal board shift, outside track count, and three displacement
-ratio quartiles. The [tests](tests/test_natural_replay.py) check geometry,
+ratio quartiles. The [tests](../../../tests/test_natural_replay.py) check geometry,
 exclusion, timestamp pairing, rate sampling and IMU activity scoring.
 The non-hardware suite passed 195 tests.

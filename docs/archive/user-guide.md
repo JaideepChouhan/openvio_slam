@@ -1,3 +1,5 @@
+> **Historical guide.** Use the [current documentation](../README.md) for wiring, build and run instructions. The commands and pin assignments below reflect an earlier setup.
+
 # OpenVIO-SLAM — Testing Platform User Guide
 ### Robot Setup · Operation · Tuning · Troubleshooting
 **Version 2.0 — 9-DOF Arduino Protocol**
@@ -48,11 +50,11 @@ Before powering anything on, verify every item:
 
 ### 1.2 Wiring overview
 
-![Five IMU leads to the Uno, including GND and AD0 separately grounded, with M1 on the left and M2 on the right](docs/robot-wiring.png)
+![Five IMU leads to the Uno, including GND and AD0 separately grounded, with M1 on the left and M2 on the right](../assets/diagrams/robot-wiring.png)
 
 Disconnect USB and motor power before rewiring. Use the printed terminal
 names on the boards. The illustrations show logical connections, and
-the physical layout can vary. The [Uno sketch](robot_controller/robot_controller.ino)
+the physical layout can vary. The [Uno sketch](../../robot_controller/robot_controller.ino)
 defines the PWM and direction pins. This rig uses M1 for the left track
 and M2 for the right. Check the [Cytron MDD20A datasheet, figures 1 and 3](https://cdn.robotshop.com/media/c/cyt/rb-cyt-287/pdf/cytron-20a-6v-30v-dual-dc-motor-driver-datasheet.pdf)
 for the signal ground, motor outputs and battery polarity. The driver

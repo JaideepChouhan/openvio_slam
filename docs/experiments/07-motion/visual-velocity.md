@@ -23,7 +23,7 @@ covariance are unchanged. Existing consumers that rotated the incorrect
 twist themselves must remove that workaround. The dashboard labels the
 body X component Forward.
 
-A [ROS message test](tests/test_velocity_frames.py) checks both paths
+A [ROS message test](../../../tests/test_velocity_frames.py) checks both paths
 at +90° yaw. World velocity (0, 2, −0.3) becomes (2, 0, −0.3) m/s.
 The package initializer also contained orphaned instance assignments
 that raised NameError on import. Removing them allows direct testing
@@ -94,7 +94,7 @@ below one motivates testing accelerometer calibration and longer blocks.
 A fixed accelerometer offset in body axes rotates with the chassis. It
 survives the world-frame gravity cancellation. An accelerometer gain error
 also distorts the fitted depth. I tested the earlier [independent tilt
-calibration](IMU_CALIBRATION.md) on a private copy of each observer input.
+calibration](../05-imu/calibration.md) on a private copy of each observer input.
 An observer-only profile and a global correction cannot be enabled together.
 
 I reused the same recorded tracks, timestamp splits and startup bias to
@@ -117,7 +117,7 @@ development results. The first board run also supplied the mount rotation.
 
 ### Full replay with the 0.7 s observer
 
-The [scorer](tools/velocity_report.py) uses only exact endpoint matches,
+The [scorer](../../../tools/velocity_report.py) uses only exact endpoint matches,
 in original image timestamps. For each window it recovers the IMU position
 from board pose as `p_WI = -R_WC t_CW - R_WI p_IC`. It divides displacement
 by elapsed time, expressing the result in IMU axes at the end. The
@@ -177,7 +177,7 @@ traces are stored only by the offline benchmark.
 
 ### Reproduction and operating limits
 
-Start with the checked-in [slam.yaml](config/slam.yaml), copy it to
+Start with the checked-in [slam.yaml](../../../config/slam.yaml), copy it to
 `trial.yaml` and set these entries under its existing estimator key.
 Leave `imu.accel_calibration` null. This example is specific to the tested
 Uno and its 0.9405 publisher gain. Omit the observer profile if the IMU
@@ -192,7 +192,7 @@ visual_velocity_accel_calibration:
 ```
 
 For these bags only, `measured.yaml` contains the [first rotation
-fit](RIG_CALIBRATION.md) and ruler measurements, in metres. This is
+fit](../04-rig/extrinsics.md) and ruler measurements, in metres. This is
 an experimental reference. Do not replace another rig's calibration.
 
 ```yaml
@@ -339,7 +339,7 @@ especially hurt the sideways run, which lost early motion evidence
 four times. A separate 1.2 s interruption in the first board recording
 had no usable correspondence.
 
-The [observer](openvio_slam/estimator/visual_velocity.py) now uses the
+The [observer](../../../openvio_slam/estimator/visual_velocity.py) now uses the
 following checks. These limits apply to velocity estimation alone.
 
 * Up to 120 ms, require at least ten inliers. Between 120 and 300 ms,
@@ -417,7 +417,7 @@ the same mount, time correction and accelerometer profile. The board
 data enters only the offline scorer. All six motion recordings were used
 during development. The clip named Validation is also development data.
 
-The [velocity scorer](tools/velocity_report.py) now reports two kinds
+The [velocity scorer](../../../tools/velocity_report.py) now reports two kinds
 of coverage. Overall coverage sums disjoint output durations divided by
 initialized time. **Motion coverage** independently segments the board
 reference into disjoint intervals at least 0.7 s long, skipping board

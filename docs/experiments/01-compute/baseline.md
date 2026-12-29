@@ -1,6 +1,6 @@
 # Why a 100 Hz IMU fell behind in OpenVIO-SLAM
 
-> **Follow-up** · The [optimization log](OPTIMIZATION_LOG.md) documents the subsequent permanent changes, full recording comparison and live validation. The rest of this report describes the original experiment.
+> **Follow-up** · The [optimization log](optimizations.md) documents the subsequent permanent changes, full recording comparison and live validation. The rest of this report describes the original experiment.
 
 **A stationary VIO performance case study** · ROS 2 Jazzy · [Code tested at b0b6c80](https://github.com/JaideepChouhan/openvio_slam/tree/b0b6c802edad249d4cac34349a4e611bd15367af)
 
@@ -12,12 +12,12 @@ The most useful clue was a deadline. At 100 Hz a new measurement arrives every *
 
 ## 1. Locate where the measurements disappear
 
-The test used an Intel Core i7-8650U laptop with four physical cores, eight logical CPUs and 16 GB RAM. The robot was stationary. A phone streamed 640 × 480 images at roughly 15 Hz. An Arduino sent MPU-9250 measurements over USB at 100 Hz. The [active configuration](config/slam.yaml) requested 80 features and a 12-pose window. The software environment used Python 3.12.3, NumPy 1.26.4, SciPy 1.11.4 and OpenCV 4.11.0.
+The test used an Intel Core i7-8650U laptop with four physical cores, eight logical CPUs and 16 GB RAM. The robot was stationary. A phone streamed 640 × 480 images at roughly 15 Hz. An Arduino sent MPU-9250 measurements over USB at 100 Hz. The [active configuration](../../../config/slam.yaml) requested 80 features and a 12-pose window. The software environment used Python 3.12.3, NumPy 1.26.4, SciPy 1.11.4 and OpenCV 4.11.0.
 
 Three separate observations helped locate the bottleneck.
 
 1. **Check the source.** A 70-second recording contained 6,791 IMU samples over 68.17 seconds of IMU timestamps, or 99.60 Hz. It also contained 1,006 decoded images at 14.93 Hz and 778 odometry messages at 11.63 Hz. Topics started at different times during discovery. IMU and image timestamps each increased monotonically. This does not establish synchronization between devices.
-2. **Check the consumer.** The [VIO diagnostics](openvio_slam/ros/vio_node.py#L900) reported 33–55 Hz in sampled windows. The displayed rate uses clipped timestamp intervals. To cross-check it, subtract cumulative counts between log entries. The original count rose from 16,399 to 17,791 in 40.0 seconds, giving (17,791 − 16,399) / 40.0 = **34.8 callbacks per second**.
+2. **Check the consumer.** The [VIO diagnostics](../../../openvio_slam/ros/vio_node.py#L900) reported 33–55 Hz in sampled windows. The displayed rate uses clipped timestamp intervals. To cross-check it, subtract cumulative counts between log entries. The original count rose from 16,399 to 17,791 in 40.0 seconds, giving (17,791 − 16,399) / 40.0 = **34.8 callbacks per second**.
 3. **Check individual threads.** Seven workers together consumed about 511% CPU in a four-second sample. The entire estimator consumed 639%. Linux reports 100% for one fully occupied logical CPU, so the laptop's maximum on this scale is 800%. Available memory was about 10 GB and swap usage was zero.
 
 ### Live measurements
@@ -38,14 +38,14 @@ CPU, temperature and callback measurements came from separate live intervals. Th
 
 ## 2. Understand why parallelism hurt
 
-The [MSCKF](openvio_slam/estimator/msckf.py#L50) keeps 15 inertial error states and six error states for each historical camera pose. With 12 poses, the covariance is just **87 × 87**. One dense double-precision copy occupies about 59 KiB.
+The [MSCKF](../../../openvio_slam/estimator/msckf.py#L50) keeps 15 inertial error states and six error states for each historical camera pose. With 12 poses, the covariance is just **87 × 87**. One dense double-precision copy occupies about 59 KiB.
 
 The filter frequently multiplies small matrices during propagation and correction. NumPy's OpenBLAS backend can recruit multiple CPU threads for linear algebra. For small operations, coordinating workers can take longer than the arithmetic saved. OpenCV also has a worker pool. Both compete with the ROS executor and the image worker. The thread-count experiment isolates a large cost associated with this parallelism. It does not measure the exact fraction spent waiting, scheduling or doing arithmetic.
 
 There is a second source of delay in the application itself.
 
-- The [IMU callback](openvio_slam/ros/vio_node.py#L363) acquires the estimator lock for preintegration, propagation and motion constraints.
-- The [image worker](openvio_slam/ros/vio_node.py#L488) holds the same lock during feature management, visual correction and camera-state augmentation.
+- The [IMU callback](../../../openvio_slam/ros/vio_node.py#L363) acquires the estimator lock for preintegration, propagation and motion constraints.
+- The [image worker](../../../openvio_slam/ros/vio_node.py#L488) holds the same lock during feature management, visual correction and camera-state augmentation.
 - If the IMU callback waits on the lock, the single-threaded ROS executor also delays other callbacks. The IMU subscription retains ten samples, about 100 ms at 100 Hz. The image worker has a separate two-frame queue and discards stale images.
 
 A long correction can therefore affect both streams. A missed IMU sample removes information about motion between poses. A skipped image increases the distance that features must travel between successful tracks. The recorded rate alone cannot tell us how much trajectory error either effect caused.
@@ -139,11 +139,11 @@ These are proposals. Their savings are **not included** in the measured thread-l
 
 | Candidate | Evidence and proposed experiment | Correctness check |
 |---|---|---|
-| [Covariance propagation](openvio_slam/estimator/msckf.py#L97) | Only the IMU state evolves between images. Propagate the IMU and cross-covariance blocks and leave the camera-only block unchanged. | Compare the full covariance against the dense implementation at each step. |
-| [Preintegration](openvio_slam/ros/vio_node.py#L364) | Preintegration consumed 266 ms of the 1,147 ms spent in IMU callbacks during the first one/one replay. The current node integrates and resets the deltas without reading them. Measure a run with that unused work disabled. | Verify the active estimator and startup path consume no deltas and produce equivalent states. |
-| [Zero-velocity corrections](openvio_slam/estimator/msckf.py#L243) | A stationary velocity observation has three components. Test a low-rank update against the dense Joseph covariance update. | Check symmetry, positive semidefiniteness and agreement after repeated corrections. |
-| [Map triangulation](openvio_slam/ros/vio_node.py#L672) | The visualization pass consumed 333 ms in the same run. Investigate sharing geometric results with the filter. | Account for pose corrections, clone removal and different acceptance rules before reusing points. |
-| [Shared lock](openvio_slam/ros/vio_node.py#L488) | Measure lock hold time, wait time and measurement age. Test a timestamp-ordered estimator worker with lightweight subscribers. | Verify sample order, bounded queues and correct image-time poses under load. |
+| [Covariance propagation](../../../openvio_slam/estimator/msckf.py#L97) | Only the IMU state evolves between images. Propagate the IMU and cross-covariance blocks and leave the camera-only block unchanged. | Compare the full covariance against the dense implementation at each step. |
+| [Preintegration](../../../openvio_slam/ros/vio_node.py#L364) | Preintegration consumed 266 ms of the 1,147 ms spent in IMU callbacks during the first one/one replay. The current node integrates and resets the deltas without reading them. Measure a run with that unused work disabled. | Verify the active estimator and startup path consume no deltas and produce equivalent states. |
+| [Zero-velocity corrections](../../../openvio_slam/estimator/msckf.py#L243) | A stationary velocity observation has three components. Test a low-rank update against the dense Joseph covariance update. | Check symmetry, positive semidefiniteness and agreement after repeated corrections. |
+| [Map triangulation](../../../openvio_slam/ros/vio_node.py#L672) | The visualization pass consumed 333 ms in the same run. Investigate sharing geometric results with the filter. | Account for pose corrections, clone removal and different acceptance rules before reusing points. |
+| [Shared lock](../../../openvio_slam/ros/vio_node.py#L488) | Measure lock hold time, wait time and measurement age. Test a timestamp-ordered estimator worker with lightweight subscribers. | Verify sample order, bounded queues and correct image-time poses under load. |
 
 ### Worked example — use the covariance structure
 

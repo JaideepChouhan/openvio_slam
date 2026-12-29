@@ -1,6 +1,6 @@
 # Indoor15 frame selection and worker backlog
 
-The reference is [Indoor15](INDOOR15.md) at `525c654`. Keep 640×480, the
+The reference is [Indoor15](../../benchmarks/indoor15/profile.md) at `525c654`. Keep 640×480, the
 15 Hz budget, all available IMU measurements, 80 active tracks and 12 clones.
 Only use recordings from the calibrated rig. A checkerboard supplies an
 external pose estimate for scoring. It never enters the estimator as a pose.
@@ -61,7 +61,7 @@ were identical. Suppressing visual Kalman corrections alone still produced
 retains optical flow, zero-velocity updates and IMU propagation. Visual
 corrections alone cannot account for the variation.
 
-The [profile](config/indoor15.yaml) now sets `frontend.phase_reference: imu`.
+The [profile](../../../config/indoor15.yaml) now sets `frontend.phase_reference: imu`.
 Use the first accepted IMU header as a fixed grid origin on the shared
 host clock, before integration time correction. A phone configured for
 15 FPS sometimes delivers alternating 40 and 80 ms intervals. Allow one

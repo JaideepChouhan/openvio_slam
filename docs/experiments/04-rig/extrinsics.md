@@ -4,9 +4,9 @@
 
 The rigid transform maps optical coordinates into IMU coordinates. For a point,
 `x_I = R_IC x_C + p_IC`, where `p_IC` is the optical center in IMU metres.
-The installed [mount file](config/extrinsic.yaml) lists **zero calibration frames**.
+The installed [mount file](../../../config/extrinsic.yaml) lists **zero calibration frames**.
 Its identity rotation and (0.10, 0, 0.05) m are placeholders. Keep the old
-[rotation experiment](TIMESTAMP_SYNC.md) separate from a metric transform.
+[rotation experiment](../02-timing/synchronization.md) separate from a metric transform.
 The legacy hand–eye script supplies relative motions as poses and sets every
 IMU translation to zero. Its saved translation is about 6.85 m long. A gyro
 alone cannot recover general platform translation.
@@ -20,7 +20,7 @@ alone cannot recover general platform translation.
 * USB serial at 115200 baud → Arduino sample clock → `/imu` at about 100 Hz.
   The launcher multiplies accelerations by 0.9405. Mean acceleration magnitude
   near 10 m/s² at rest merits a multi-orientation bias and scale check.
-* [Estimator settings](config/slam.yaml) take precedence over the launcher's
+* [Estimator settings](../../../config/slam.yaml) take precedence over the launcher's
   fallback values. The tracker targets 80 features, replenishes below 50,
   uses a 4×5 grid and keeps tracks of length ≥3. The filter retains 12 clones
   and assumes 0.5 px pixel noise. Planar constraints are off. The dashboard
@@ -117,7 +117,7 @@ Fused tracks rose from 114 to 388 on the repeat with the warp alone.
 More accepted tracks can coexist with worse alignment. These are internal
 consistency tests without surveyed poses. No legacy correction is enabled.
 
-To reproduce, start with the [rotation replay](MSCKF_CONSISTENCY.md).
+To reproduce, start with the [rotation replay](../03-msckf/consistency.md).
 Add `--portrait-v7` to `tools/benchmark_vio.py` for column two. For column
 three also refit with `tools/estimate_time_offset.py --portrait-v7`, use
 that R_IC with the same p_IC, and supply the fitted time via
@@ -246,7 +246,7 @@ accelerometer multiplier would hide the symptom and corrupt healthy samples.
 
 The repository Uno sketch previously consumed 14 bytes without checking
 the I²C transfer and assumed ±8 g and ±2000 deg/s persisted. The new
-[guard](robot_controller/mpu_guard.h) checks the transfer, rejects empty
+[guard](../../../robot_controller/mpu_guard.h) checks the transfer, rejects empty
 blocks and verifies both range fields after each burst. It also protects
 bias estimation. A failure stops motor output, interrupts packets, tries
 initialization again and discards stale commands. The gap forces estimator
@@ -266,7 +266,7 @@ installed Uno program differed from the repository sketch. We saved a local
 backup of its 32 KiB flash before the operator-approved upload with
 motor power off. A later check found that the requested EEPROM read
 returned the first 1 KiB of flash. The December 24 EEPROM file is
-invalid. See the [December 26 recovery study](SENSOR_GAPS.md) for the
+invalid. See the [December 26 recovery study](../06-reliability/gaps.md) for the
 subsequent verified read-only EEPROM backup. The new image uses the repository's 43-byte
 stream, ASCII motor commands and CAL. The previous binary command extensions
 are absent. No motor operation was tested. The uploader verified all 10,296
@@ -320,7 +320,7 @@ the exact event that triggered the earlier failure remains unknown.
 
 ### Keep a calibrated output across changes
 
-* The [phone page](web_controller/static/phone/index.html) draws from the
+* The [phone page](../../../web_controller/static/phone/index.html) draws from the
   current VideoFrame display size when available and reads current video
   dimensions on the fallback path. The preview is the actual outgoing
   canvas. Two selected frames are skipped after a geometry change.
@@ -383,13 +383,13 @@ driver owned the device. After the estimator restart, additional sensor-gap
 resets occurred without a matching serial timeout warning. Check both
 timestamp streams before assigning all resets to the Arduino.
 
-The follow-up [stationary sensor gap study](SENSOR_GAPS.md) traces the resets and tests recovery.
+The follow-up [stationary sensor gap study](../06-reliability/gaps.md) traces the resets and tests recovery.
 
 ## 6. Resume after the sensor and host fixes | 26 December 2026
 
 The operator measured 207 mm across nine squares. We use 23 mm pitch
 with 8×6 inner corners. The phone remained mounted and the target stayed
-fixed. A stationary [geometry check](tools/check_camera_geometry.py)
+fixed. A stationary [geometry check](../../../tools/check_camera_geometry.py)
 found all 48 corners on 12 of 12 views. Decoding the phone JPEG reproduced
 the ROS pixels exactly on all 12. Horizontal and vertical steps measured
 21.67 and 21.53 px, with 1.3° row tilt. The v9 stream was upright.
@@ -459,7 +459,7 @@ Three offline checks examined sensitivity.
 * Refitting the lens on the first run only brought the discrepancies to
   3.22°, 27.13 ms and 34.78 mm. Better corner reprojection still left
   all three checks failing.
-* Applying the [static sphere model](IMU_CALIBRATION.md) to both IMU
+* Applying the [static sphere model](../05-imu/calibration.md) to both IMU
   arrays before fitting brought gravity to 9.960 and 9.969 m/s². The
   camera centers still differed by 41.81 mm. The rotation and timing
   estimates use the gyro, so this correction cannot change them.
@@ -536,7 +536,7 @@ were changed during this check.
 
 The operator confirmed approximately +50 mm left and +100 mm up. These
 are components in the assumed IMU axes. We initially withheld the fore-aft component
-to check how well the solver could infer it. The [offline measurement check](tools/check_rig_measurements.py)
+to check how well the solver could infer it. The [offline measurement check](../../../tools/check_rig_measurements.py)
 fits each recording independently. It subtracts the contributions of the
 two supplied components from the velocity-change observations and solves
 for forward offset, bias and gravity. It also reports the unconstrained

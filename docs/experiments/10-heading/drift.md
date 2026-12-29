@@ -1,6 +1,6 @@
 # Indoor15 heading drift and gyro bias
 
-December 29, 2026 · [Starting revision](https://github.com/JaideepChouhan/openvio_slam/tree/f91f7be) · [Previous live benchmark](INDOOR15_NEW_LEADS.md)
+December 29, 2026 · [Starting revision](https://github.com/JaideepChouhan/openvio_slam/tree/f91f7be) · [Previous live benchmark](../../benchmarks/indoor15/dec-29.md)
 
 ## How a bad motion update survives a stop
 
@@ -40,8 +40,8 @@ and the noise of a stationary gyro average. In a three-second stationary
 average that gives about 0.165°/s prior standard deviation per axis.
 That allowed motion residuals to move a well-measured bias substantially.
 
-We decoded the [Uno captures](IMU_WIRING.md) using
-[imu_report.py](tools/imu_report.py). For each axis we formed disjoint
+We decoded the [Uno captures](../06-reliability/wiring.md) using
+[imu_report.py](../../../tools/imu_report.py). For each axis we formed disjoint
 means of m consecutive rate samples. At T = m / 99.61 seconds, let
 A² be half the mean squared difference of adjacent block means.
 For white rate noise the equivalent density is A√T. For pure bias
@@ -56,12 +56,12 @@ their interpretation.
   was 0.000011–0.000014 rad/s²/√Hz. Only 22 full blocks fit.
 
 We chose conservative rounded parameters for this rig.
-[Indoor15](config/indoor15.yaml) uses a static density of 0.00015 and
+[Indoor15](../../../config/indoor15.yaml) uses a static density of 0.00015 and
 a walk of 0.00002. The original propagation density remains 0.005 to
 allow for errors during motion. These values do not constitute a full
 sensor characterization under powered vibration.
 
-The [filter](openvio_slam/estimator/msckf.py) sets the initial bias
+The [filter](../../../openvio_slam/estimator/msckf.py) sets the initial bias
 variance to `static_gyro_noise² / T + gyro_bias_walk² × (T/3 + age)`.
 Age is the time from averaging to camera confirmation. At T = 3 s and
 age = 0.5 s the revised standard deviation is 0.0052°/s. The mean,
@@ -116,8 +116,8 @@ Check the live bias log, published orientation and matched replays.
 Keep motor power off.
 
 For an offline correction breakdown use the same arguments as
-[benchmark_vio](tools/benchmark_vio.py) with
-[heading_audit](tools/heading_audit.py) as the entry point. For example,
+[benchmark_vio](../../../tools/benchmark_vio.py) with
+[heading_audit](../../../tools/heading_audit.py) as the entry point. For example,
 after sourcing ROS and the workspace, with a fresh output path and the
 original board bag, run the following.
 

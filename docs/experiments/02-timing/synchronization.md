@@ -2,7 +2,7 @@
 
 ## 1. Establish the clock problem
 
-Tested the stationary recording used in the [optimization log](OPTIMIZATION_LOG.md) at revision 3d465ca. Run `python3 tools/timing_report.py /path/to/mcap_directory` to measure the streams without starting a ROS node. Subtract integer nanoseconds before converting to milliseconds.
+Tested the stationary recording used in the [optimization log](../01-compute/optimizations.md) at revision 3d465ca. Run `python3 tools/timing_report.py /path/to/mcap_directory` to measure the streams without starting a ROS node. Subtract integer nanoseconds before converting to milliseconds.
 
 | Recorded quantity | Median ms | P95 ms |
 |---|---:|---:|
@@ -47,7 +47,7 @@ This comparison spans different networks and different camera stamp definitions.
 
 ## 4. Align filter time to camera time
 
-The [IMU timeline](openvio_slam/imu/timeline.py) is a bounded producer/consumer queue. The IMU subscriber enqueues integer timestamps and raw measurements. The image worker is the single owner of the filter. It waits up to 50 ms for a right bracket, integrates all complete intervals, then interpolates the final reading at the camera timestamp. The right sample stays queued for the next frame. Interpolated steps supply no extra stationary observations. The existing propagation rule is unchanged.
+The [IMU timeline](../../../openvio_slam/imu/timeline.py) is a bounded producer/consumer queue. The IMU subscriber enqueues integer timestamps and raw measurements. The image worker is the single owner of the filter. It waits up to 50 ms for a right bracket, integrates all complete intervals, then interpolates the final reading at the camera timestamp. The right sample stays queued for the next frame. Interpolated steps supply no extra stationary observations. The existing propagation rule is unchanged.
 
 An image without a bracket, out of order or over 500 ms behind the latest IMU is skipped. Non-increasing IMU timestamps are discarded. On overflow, an IMU gap above 50 ms or an image gap above 500 ms, the next valid frame restarts initialization and **resets the local origin**. Hold still during initialization. No new odometry is published during camera outages. Applications requiring continuous inertial-only prediction need a separate predictor. The incoming IMU count now measures enqueues. Image service time in sequential replay includes the inertial work. The live Avg field times the subsequent visual stage.
 
@@ -124,7 +124,7 @@ python3 tools/estimate_time_offset.py "$REPEAT" --reference /tmp/turn_fit.json
 python3 tools/estimate_time_offset.py "$REPEAT"
 ```
 
-The [offline estimator](tools/estimate_time_offset.py) uses forward/backward optical flow, undistorts tracked points and fits a proper rotation from current bearings into previous bearings. Dividing the rotation vector by frame duration gives an average camera angular rate. This is an approximation for small increments. Translation, nearby objects, motion blur, rolling shutter and incorrect intrinsics can all bias it.
+The [offline estimator](../../../tools/estimate_time_offset.py) uses forward/backward optical flow, undistorts tracked points and fits a proper rotation from current bearings into previous bearings. Dividing the rotation vector by frame duration gives an average camera angular rate. This is an approximation for small increments. Translation, nearby objects, motion blur, rolling shutter and incorrect intrinsics can all bias it.
 
 The sign convention is **IMU time = image header + offset**. For each trial shift from −250 to +250 ms, integrate the piecewise-linear gyro signal over the shifted image interval, then divide by the interval length. All candidates use the same pairs. Intervals crossing IMU gaps over 50 ms are excluded. The first part of the motion determines the camera-to-IMU rotation R_IC and the shift by minimizing a robust angular-rate loss (Huber threshold 0.12 rad/s) with an SVD rotation fit. The second part uses the frozen rotation. A guard interval separates the two. The reported RMS and median errors use unweighted Euclidean vector residuals. The reference mode freezes both parameters.
 
@@ -169,7 +169,7 @@ Use the first rotation fit as a common reference for converting tracked camera r
 
 The first replay had 827 common tracked intervals and the repeat had 832. The warm-up gives the shifted and unshifted runs IMU history at the first image. Different initialization times and one missing right bracket in the zero-shift repeat still changed frame counts. Each run reached its accepted target stamps with zero cursor error. The first recording also contributed to the reference fit, so give the repeat more weight.
 
-Timing alone improved median angular agreement and increased peak estimated position on both runs with identity mounting. The system reported a scale fallback on all motion replays. The [initializer](openvio_slam/imu/initializer.py) calls least squares without constructing the design matrix or right-hand side, then catches the exception and assumes scale 1.0. The peak values describe estimator behavior. Treating them as position errors would require ground truth.
+Timing alone improved median angular agreement and increased peak estimated position on both runs with identity mounting. The system reported a scale fallback on all motion replays. The [initializer](../../../openvio_slam/imu/initializer.py) calls least squares without constructing the design matrix or right-hand side, then catches the exception and assumes scale 1.0. The peak values describe estimator behavior. Treating them as position errors would require ground truth.
 
 ### Reproduce the comparison
 
@@ -199,7 +199,7 @@ done
 
 ## 8. Correct the camera covariance during state augmentation
 
-[Section 7](#7-apply-the-correction-once-and-replay-the-filter) reports commit ff1a86c. Those experiments exposed a separate error in [camera state augmentation](openvio_slam/estimator/state.py). The nominal rotation is `R_GC = R_GI R_IC`, with R_IC mapping camera coordinates into the IMU frame. Both the IMU and camera store a local rotation error applied on the right. The old covariance calculation passed the IMU rotation error directly to the camera and used a world-frame lever-arm derivative.
+[Section 7](#7-apply-the-correction-once-and-replay-the-filter) reports commit ff1a86c. Those experiments exposed a separate error in [camera state augmentation](../../../openvio_slam/estimator/state.py). The nominal rotation is `R_GC = R_GI R_IC`, with R_IC mapping camera coordinates into the IMU frame. Both the IMU and camera store a local rotation error applied on the right. The old covariance calculation passed the IMU rotation error directly to the camera and used a world-frame lever-arm derivative.
 
 For a small IMU error δ, differentiate `R_GI Exp(δ) R_IC` and `p_GI + R_GI Exp(δ) p_IC`. Moving the rotation error to the right of R_IC expresses it in camera axes. The resulting blocks of the augmentation Jacobian are
 
@@ -209,7 +209,7 @@ dp_GC / dθ_I = −R_GI [p_IC]×
 dp_GC / dp_GI = I
 ```
 
-A [central finite-difference test](tests/test_msckf_propagation.py) perturbs the nominal pose through the filter's own error injection and compares the entire augmented covariance, including cross terms with an earlier camera. Before the change, 288 of 729 entries differed at absolute tolerance 1e−8. The corrected derivative passed. The software suite passed 62 tests, excluding the serial hardware script.
+A [central finite-difference test](../../../tests/test_msckf_propagation.py) perturbs the nominal pose through the filter's own error injection and compares the entire augmented covariance, including cross terms with an earlier camera. Before the change, 288 of 729 entries differed at absolute tolerance 1e−8. The corrected derivative passed. The software suite passed 62 tests, excluding the serial hardware script.
 
 The original +1400 ms stationary baseline replay reproduced every nominal state, image time and feature decision exactly. The IMU covariance block was identical. The full covariance equality check failed as expected because the camera blocks changed, with a maximum absolute change of 0.005012. A stationary bag with zero accepted visual features cannot validate those cross terms by position drift alone.
 

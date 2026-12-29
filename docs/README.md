@@ -1,0 +1,36 @@
+# OpenVIO-SLAM documentation
+
+[Project home](../README.md) · [Migration log](MIGRATION.md) · [Hardware protocol](hardware/protocol.md)
+
+## Follow the experiments
+
+The sequence below groups problems by subject. Each entry preserves
+the original evidence, including unsuccessful trials. Run shell commands
+from the repository root unless a report says otherwise.
+
+| Stage | Question | Evidence |
+|---|---|---|
+| 01 | Where does the CPU time go? | [Initial investigation](experiments/01-compute/baseline.md) · [Optimizations](experiments/01-compute/optimizations.md) |
+| 02 | Do the sensors agree on time? | [Clock alignment](experiments/02-timing/synchronization.md) |
+| 03 | Are the visual corrections consistent? | [MSCKF checks](experiments/03-msckf/consistency.md) |
+| 04 | How does the camera sit relative to the IMU? | [Rig calibration](experiments/04-rig/extrinsics.md) |
+| 05 | How do we initialize at rest? | [IMU calibration](experiments/05-imu/calibration.md) |
+| 06 | Did the sensor stall or did the host fall behind? | [Gaps](experiments/06-reliability/gaps.md) · [IMU-only tests](experiments/06-reliability/imu-only.md) · [Wiring](experiments/06-reliability/wiring.md) |
+| 07 | Is the rig moving? | [Zero velocity](experiments/07-motion/zero-velocity.md) · [Visual velocity](experiments/07-motion/visual-velocity.md) |
+| 08 | Can the system measure distance? | [Metric motion](experiments/08-scale/motion.md) · [Natural scenes](experiments/08-scale/natural-scenes.md) |
+| 09 | What changes when frames drop? | [Selection and queues](experiments/09-frames/selection.md) |
+| 10 | Why does heading drift after stopping? | [Gyro bias and replay results](experiments/10-heading/drift.md) |
+
+## Compare runs
+
+Start with the [Indoor15 profile and acceptance targets](benchmarks/indoor15/profile.md).
+Compare the [December 28 baseline](benchmarks/indoor15/dec-28.md)
+with the [December 29 wiring retest](benchmarks/indoor15/dec-29.md).
+The [Pi compute budget](benchmarks/raspberry-pi/budget.md) describes
+the deployment target and the limits of laptop measurements.
+
+## Earlier material
+
+The [original design notes](archive/original-design/), [setup guide](archive/setup-guide.md)
+and [operator guide](archive/user-guide.md) provide historical context.
+They may describe different wiring, commands or planned capabilities.

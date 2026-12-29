@@ -28,7 +28,7 @@ imu:
   accel_bias_walk:  0.001
   gravity:          9.81
   # Calibration acts on published /imu. Noise densities above are in corrected SI units.
-  # See IMU_CALIBRATION.md before opting into a sensor-specific profile.
+  # See docs/experiments/05-imu/calibration.md before opting into a sensor-specific profile.
   accel_calibration: null
   force_at_endpoint: false
   frame_id:         "imu_link"
@@ -42,7 +42,7 @@ extrinsic:
   p_IC: [0.0, 0.0, 0.0]
 
 constraints:
-  # Physical seconds and SI units. See ZUPT.md for the stop and release tests.
+  # Physical seconds and SI units. See docs/experiments/07-motion/zero-velocity.md for the stop and release tests.
   zupt_quiet_rate:           0.05  # rad/s
   zupt_steady_band:          0.005 # rad/s deviation from the start of a steady turn
   zupt_max_rate:             0.50  # rad/s, immediate veto

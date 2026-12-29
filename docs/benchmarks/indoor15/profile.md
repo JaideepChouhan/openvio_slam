@@ -1,7 +1,7 @@
 # Indoor15 · first bounded VIO and sparse map benchmark
 
 This is the original benchmark at `525c654`. See the
-[frame selection and queue follow-up](FRAME_SELECTION.md) for the revised
+[frame selection and queue follow-up](../../experiments/09-frames/selection.md) for the revised
 sampling schedule, recovery budget and measured trade-offs.
 
 **Decision — hold at 15 FPS.** The laptop can process the recorded frames within a
@@ -10,8 +10,8 @@ More points would currently give a denser picture of an inaccurate scene.
 
 ## Operating limits
 
-Use [indoor15.yaml](config/indoor15.yaml) with the
-[measured Uno and phone mount](config/uno_phone_rig.yaml). This is an opt-in
+Use [indoor15.yaml](../../../config/indoor15.yaml) with the
+[measured Uno and phone mount](../../../config/uno_phone_rig.yaml). This is an opt-in
 experiment. The regular launch keeps its existing profile. These limits separate
 how much work to do, what geometry to keep, and how to judge the result.
 

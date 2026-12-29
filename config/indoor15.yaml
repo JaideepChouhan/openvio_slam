@@ -31,7 +31,7 @@ estimator:
     - 0.1488448930706414
     - 0.05936365007298588
     - 0.6914856321148958
-  # Experimental near-field output. See METRIC_MOTION.md for fallback and limits.
+  # Experimental near-field output. See docs/experiments/08-scale/motion.md for fallback and limits.
   visual_velocity_startup_s: 0.3
   visual_velocity_block_s: 0.7
   metric_motion: true
@@ -43,7 +43,7 @@ imu:
   force_at_endpoint: true  # IMU timeline supplies right-endpoint samples
   frame_id: imu_link
   gravity: 9.81
-  # Stationary Uno measurements, separate from the motion model. See HEADING.md.
+  # Stationary Uno measurements, separate from the motion model. See docs/experiments/10-heading/drift.md.
   static_gyro_noise: 0.00015
   gyro_bias_walk: 0.00002
   gyro_noise: 0.005

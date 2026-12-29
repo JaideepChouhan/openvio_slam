@@ -73,19 +73,19 @@ Both constraints are specific to ground robots. The test platform is built to ex
 
 ## System architecture
 
-![Indoor15 data flow from phone images and Uno IMU samples through MSCKF and local motion estimation to odometry and sparse map points](docs/vio-architecture.png)
+![Indoor15 data flow from phone images and Uno IMU samples through MSCKF and local motion estimation to odometry and sparse map points](docs/assets/diagrams/vio-architecture.png)
 
 The [Indoor15 profile](config/indoor15.yaml) targets 15 FPS with 640×480 JPEG frames. The
-[live benchmark](LIVE_INDOOR15.md) ran on a laptop. Raspberry Pi 5 is
+[live benchmark](docs/benchmarks/indoor15/dec-28.md) ran on a laptop. Raspberry Pi 5 is
 the deployment target. The sparse point cloud is a local display map.
 Loop closure, global mapping and autonomous navigation are outside this
 live path.
 
 The browser dashboard forwards manual commands on `/robot_control` to
 `imu_publisher_node`, which shares the Uno's USB connection with IMU
-telemetry. See the [robot wiring diagram](docs/robot-wiring.png) and
-[pin checklist](USER_GUIDE.md#11-component-checklist). Keep motor power
-off during [IMU fault testing](IMU_WIRING.md).
+telemetry. See the [robot wiring diagram](docs/assets/diagrams/robot-wiring.png) and
+[pin checklist](docs/archive/user-guide.md#11-component-checklist). Keep motor power
+off during [IMU fault testing](docs/experiments/06-reliability/wiring.md).
 
 > **Critical:** `openvio_slam_node` subscribes to `/imu`. This name is fixed — do not rename it. The phone IMU is disabled at the bridge (`publish_imu: False`). `imu_publisher_node` is the sole serial port owner and sole `/imu` publisher.
 
@@ -93,7 +93,7 @@ off during [IMU fault testing](IMU_WIRING.md).
 
 ## IMU protocol — corrected v2
 
-Use a rigid camera–IMU mount. The publisher exposes the Arduino millisecond counter in a `DiagnosticArray` on `/diagnostics`. Account for 32-bit wrap-around when comparing counter values across long runs. The publisher maps Arduino sample ticks to host time as described in the [timing report](TIMESTAMP_SYNC.md).
+Use a rigid camera–IMU mount. The publisher exposes the Arduino millisecond counter in a `DiagnosticArray` on `/diagnostics`. Account for 32-bit wrap-around when comparing counter values across long runs. The publisher maps Arduino sample ticks to host time as described in the [timing report](docs/experiments/02-timing/synchronization.md).
 
 > The original specification (Parts 1–3) described the wrong protocol. The authoritative ground truth is `visualizer.py` — a working Python visualizer tested against the actual Arduino hardware.
 
@@ -108,7 +108,7 @@ Use a rigid camera–IMU mount. The publisher exposes the Arduino millisecond co
 | Struct format | `<Iffffff` | **`<Ifffffffff`** |
 | Mag ROS topic | not present | **`/imu/mag` MagneticField** |
 
-Full diff with impact analysis: [`PROTOCOL_CORRECTIONS.md`](PROTOCOL_CORRECTIONS.md)
+Full diff with impact analysis: [`PROTOCOL_CORRECTIONS.md`](docs/hardware/protocol.md)
 
 **43-byte packet layout:**
 
@@ -232,9 +232,9 @@ echo "Controller: http://$(hostname -I | awk '{print $1}'):8080"
 Rest the robot on a stable surface facing a fixed, textured scene. Wait for
 the initialization message before driving. The default inertial window takes
 three seconds and the camera check adds at least half a second. See the
-[IMU calibration and startup experiments](IMU_CALIBRATION.md) and the
-[standalone Uno motion test](IMU_ONLY.md). The
-[wiring follow-up](IMU_WIRING.md) compares the same rig after securing its leads.
+[IMU calibration and startup experiments](docs/experiments/05-imu/calibration.md) and the
+[standalone Uno motion test](docs/experiments/06-reliability/imu-only.md). The
+[wiring follow-up](docs/experiments/06-reliability/wiring.md) compares the same rig after securing its leads.
 
 ```
 [rosbridge]         Rosbridge WebSocket server started on port 9090
@@ -257,7 +257,7 @@ three seconds and the camera check adds at least half a second. See the
 ---
 
 ## Estimator performance
-[Indoor15 retest with five new IMU leads](INDOOR15_NEW_LEADS.md)
+[Indoor15 retest with five new IMU leads](docs/benchmarks/indoor15/dec-29.md)
 
 On December 29, 61,366 IMU samples spanned 616 seconds with no VIO
 reset. The longest IMU header interval was 11.1 ms. Live position RMS
@@ -265,13 +265,13 @@ was 11.57 cm sideways and 9.37 cm forward, above the 3 cm target.
 The laptop pipeline averaged 1.28–1.41 cores. Keep the 15 FPS limit
 while investigating heading drift after motion.
 
-[Live Indoor15 pipeline benchmark and sensor fault](LIVE_INDOOR15.md)
+[Live Indoor15 pipeline benchmark and sensor fault](docs/benchmarks/indoor15/dec-28.md)
 
 On the December 28 retest the mounted phone delivered 15 FPS on the
 checkerboard. Whole-stack CPU averaged 1.30–1.46 laptop cores. A sensor
 bus timeout interrupted the room transition. Keep the 15 FPS ceiling
 while checking sensor reliability, latency and heading drift.
-[Indoor15 motion, scale and drift experiments](METRIC_MOTION.md)
+[Indoor15 motion, scale and drift experiments](docs/experiments/08-scale/motion.md)
 
 The experimental Indoor15 profile reuses gyro-compensated optical flow
 for short-range odometry and local map geometry. On the native 15 FPS
@@ -280,39 +280,39 @@ recordings still miss the pose targets. Heading drift, independent room
 scale and Raspberry Pi timing remain open. The standard profile retains
 MSCKF odometry.
 
-[Frame selection, optical flow and queue stress tests](FRAME_SELECTION.md)
+[Frame selection, optical flow and queue stress tests](docs/experiments/09-frames/selection.md)
 
 Indoor15 now anchors its sampling schedule to the IMU clock and gives
 tracking priority over display mapping. Three startup offsets produced
 identical trajectories on the sideways recording. Accuracy still varies
 when images go missing during motion.
 
-[Indoor15 operating limits and first live benchmark](INDOOR15.md) · [15 FPS profile](config/indoor15.yaml)
+[Indoor15 operating limits and first live benchmark](docs/benchmarks/indoor15/profile.md) · [15 FPS profile](config/indoor15.yaml)
 
 The first bounded run delivered 14.67 Hz odometry with 80 active tracks as
 the ceiling. Stay at 15 FPS while testing latency, metric scale and depth.
 The sparse display cloud has no validated mapping range yet.
 
-[Multi-depth validation](NATURAL_VALIDATION.md) · [Visual velocity and metric scale](VISUAL_VELOCITY.md) · [Zero-velocity updates and motion detection](ZUPT.md) · [Stop decision audit](tools/zupt_report.py)
+[Multi-depth validation](docs/experiments/08-scale/natural-scenes.md) · [Visual velocity and metric scale](docs/experiments/07-motion/visual-velocity.md) · [Zero-velocity updates and motion detection](docs/experiments/07-motion/zero-velocity.md) · [Stop decision audit](tools/zupt_report.py)
 
 The estimator logs motion state separately from velocity corrections. An
 uncertain low-flow interval can still receive a correction. Only
 `STATIONARY` indicates a confirmed stop in the detector.
 
-[Camera–IMU mounting, image geometry and FPS experiments](RIG_CALIBRATION.md)
+[Camera–IMU mounting, image geometry and FPS experiments](docs/experiments/04-rig/extrinsics.md)
 
-[MSCKF visual updates and filter consistency](MSCKF_CONSISTENCY.md)
+[MSCKF visual updates and filter consistency](docs/experiments/03-msckf/consistency.md)
 
-[Camera and IMU timestamp experiments](TIMESTAMP_SYNC.md) · [Rotation calibration tool](tools/estimate_time_offset.py)
+[Camera and IMU timestamp experiments](docs/experiments/02-timing/synchronization.md) · [Rotation calibration tool](tools/estimate_time_offset.py)
 
-The optional `camera_time_offset_ms` launch argument adds a measured correction to the image timestamp inside VIO. It defaults to zero. Our two hand-rotation recordings supported roughly −50 ms for this phone and capture path. Repeat the [calibration and independent replay](TIMESTAMP_SYNC.md#6-measure-residual-delay-from-hand-rotations) after changing hardware or browser timing. Metric trajectory accuracy remains unverified.
+The optional `camera_time_offset_ms` launch argument adds a measured correction to the image timestamp inside VIO. It defaults to zero. Our two hand-rotation recordings supported roughly −50 ms for this phone and capture path. Repeat the [calibration and independent replay](docs/experiments/02-timing/synchronization.md#6-measure-residual-delay-from-hand-rotations) after changing hardware or browser timing. Metric trajectory accuracy remains unverified.
 
-[Live pipeline CPU and memory audit for Raspberry Pi deployment](PI_COMPUTE_BUDGET.md) · [IMU and camera gap experiments](SENSOR_GAPS.md)
+[Live pipeline CPU and memory audit for Raspberry Pi deployment](docs/benchmarks/raspberry-pi/budget.md) · [IMU and camera gap experiments](docs/experiments/06-reliability/gaps.md)
 
-[Optimization log and replay instructions](OPTIMIZATION_LOG.md) · [Benchmark tool](tools/benchmark_vio.py)
+[Optimization log and replay instructions](docs/experiments/01-compute/optimizations.md) · [Benchmark tool](tools/benchmark_vio.py)
 
-**[Computation report — why a 100 Hz IMU fell behind](COMPUTATION_REPORT.md)**
-On an i7-8650U laptop, limiting OpenBLAS to one thread brought the live estimator back to about 100 IMU callbacks per second. The report walks through the measurements, a controlled replay and the limits of the experiment. The initial experiment used a temporary setting. The current launcher defaults to one thread per native pool for VIO. The [optimization log](OPTIMIZATION_LOG.md) tracks the permanent changes and separate synthetic motion test. The stationary experiment was separate from the trajectory benchmarks below.
+**[Computation report — why a 100 Hz IMU fell behind](docs/experiments/01-compute/baseline.md)**
+On an i7-8650U laptop, limiting OpenBLAS to one thread brought the live estimator back to about 100 IMU callbacks per second. The report walks through the measurements, a controlled replay and the limits of the experiment. The initial experiment used a temporary setting. The current launcher defaults to one thread per native pool for VIO. The [optimization log](docs/experiments/01-compute/optimizations.md) tracks the permanent changes and separate synthetic motion test. The stationary experiment was separate from the trajectory benchmarks below.
 
 The historical table below uses different settings from the current 80-feature, 12-clone configuration. Raspberry Pi performance and trajectory accuracy for the current build still need on-device validation.
 

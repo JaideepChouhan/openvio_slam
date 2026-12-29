@@ -2005,7 +2005,7 @@ A monocular Visual-Inertial SLAM system built entirely from first principles
 for educational clarity and deployment on resource-constrained hardware.
 
 [![CI](https://github.com/your-org/openvio_slam/actions/workflows/ci.yml/badge.svg)](https://github.com/your-org/openvio_slam/actions)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../../../LICENSE)
 [![ROS 2 Jazzy](https://img.shields.io/badge/ROS2-Jazzy-blue.svg)](https://docs.ros.org/en/jazzy/)
 
 ---
@@ -2148,7 +2148,7 @@ If you use OpenVIO-SLAM in research, please cite the foundational papers:
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](../../../LICENSE).
 ```
 
 ---

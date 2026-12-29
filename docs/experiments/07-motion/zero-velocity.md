@@ -2,7 +2,7 @@
 
 ## 1. Separate detection errors from trajectory errors
 
-In the [gravity study](IMU_CALIBRATION.md), changing 11 stop decisions
+In the [gravity study](../05-imu/calibration.md), changing 11 stop decisions
 changed validation position RMS by 8.6 cm. On December 27 we added a
 55 s side-to-side recording with deliberate stops, motor power disabled
 and a stationary checkerboard. We measured the movement from the images
@@ -37,7 +37,7 @@ python3 tools/zupt_report.py board.npz baseline.npz --bag stops --camera-shift-m
 python3 tools/metric_drift.py board.npz measured.yaml baseline.npz --bag stops
 ```
 
-The [audit](tools/zupt_report.py) matches each physical update to the
+The [audit](../../../tools/zupt_report.py) matches each physical update to the
 median displacement of 48 corners across approximately 200 ms centered
 on its timestamp. It excludes missing endpoints. More than 35 px/s is
 a motion warning. Less than 4 px/s with angular speed below 0.03 rad/s
@@ -71,7 +71,7 @@ qualified for deployment.
 
 ## 2. Separate a confirmed stop from a low-flow velocity prior
 
-[The detector](openvio_slam/constraints/zupt.py) now records the motion
+[The detector](../../../openvio_slam/constraints/zupt.py) now records the motion
 state separately from whether the filter applied a zero-mean velocity
 constraint. Low image displacement alone does not establish zero speed.
 
@@ -88,7 +88,7 @@ Do not use the update flag as a standstill signal. For downstream analysis
 use `motion_state` from the replay trace or the state in the estimator
 log. The detector is not a motor safety interlock.
 
-The [settings](config/slam.yaml) apply to physical IMU samples. Interpolated
+The [settings](../../../config/slam.yaml) apply to physical IMU samples. Interpolated
 camera boundary steps never advance these timers. The first window still
 requires 20 physical samples. Within it, maintain the sums of angular speed,
 squared angular speed and force magnitude. Test the population variance and

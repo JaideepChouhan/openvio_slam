@@ -1,10 +1,10 @@
 # MSCKF visual update and consistency experiments
 
-This study continues the [timing experiments](TIMESTAMP_SYNC.md) at commit 3524089. The first and repeat hand rotations were recorded at 640×480 with roughly 14 camera frames and 100 IMU samples per second. Raw data stays local. The earlier timing study already examined both recordings. They are regression cases, with no external trajectory reference.
+This study continues the [timing experiments](../02-timing/synchronization.md) at commit 3524089. The first and repeat hand rotations were recorded at 640×480 with roughly 14 camera frames and 100 IMU samples per second. Raw data stays local. The earlier timing study already examined both recordings. They are regression cases, with no external trajectory reference.
 
 ## 1. Reproduce the two large updates
 
-I added a diagnostic to [benchmark_vio.py](tools/benchmark_vio.py). For each batch, stack all tracks that pass their individual gates. Compute normalized innovation squared (NIS) as `rᵀ (H P Hᵀ + R)⁻¹ r` using the prior covariance and all rows before QR compression. The observer measures the actual rotation and position changes across the visual update. Five replays exactly reproduced the stored state and covariance traces. Leave tracing off when measuring CPU time.
+I added a diagnostic to [benchmark_vio.py](../../../tools/benchmark_vio.py). For each batch, stack all tracks that pass their individual gates. Compute normalized innovation squared (NIS) as `rᵀ (H P Hᵀ + R)⁻¹ r` using the prior covariance and all rows before QR compression. The observer measures the actual rotation and position changes across the visual update. Five replays exactly reproduced the stored state and covariance traces. Leave tracing off when measuring CPU time.
 
 | Repeat, shift −47 ms | Identity at 26.599 s | Fitted orientation at 31.156 s |
 |---|---:|---:|
@@ -34,7 +34,7 @@ Use the inverse intrinsic matrix directly on rectified pixels. Keep raw-pixel co
 | Repeat, identity and −47 ms | 0.664° → 0.610° | 6.57° → 7.10° |
 | Repeat, fitted and −47 ms | 0.692° → 0.717° | 8.93° → 10.78° |
 
-Rotation RMS compares consecutive VIO attitudes with [tracked bearing rotation](tools/rotation_report.py) using the first fitted mount for scoring. Each row compares matching image pairs for that setting across revisions. Section 8 of the timing report intersected pairs across settings, hence small rounding differences. The original 31.156 s event fell to 1.83° in full replay but a larger event appeared elsewhere. The coordinate error was real and insufficient to explain the jumps. Synthetic position RMSE changed from 33.685 to 33.657 mm with 180/192 individual tracks passing. All 64 software tests passed.
+Rotation RMS compares consecutive VIO attitudes with [tracked bearing rotation](../../../tools/rotation_report.py) using the first fitted mount for scoring. Each row compares matching image pairs for that setting across revisions. Section 8 of the timing report intersected pairs across settings, hence small rounding differences. The original 31.156 s event fell to 1.83° in full replay but a larger event appeared elsewhere. The coordinate error was real and insufficient to explain the jumps. Synthetic position RMSE changed from 33.685 to 33.657 mm with 180/192 individual tracks passing. All 64 software tests passed.
 
 ## 2. Propagate startup gyro calibration uncertainty
 
@@ -64,7 +64,7 @@ In the fitted repeat, the 31.156 s event fell to 0.29°, and maximum gyro-bias d
 
 The largest default jumps in section 2 came from contradictory batches. The first recording had a joint NIS of 4,171 against a limit of 426. The repeat reached 230 against 58. Each track had passed its own evaluation using the same prior. Stacking tracks adds off-diagonal innovation covariance blocks `H_i P H_jᵀ`. Tracks can each be plausible in isolation while requiring incompatible changes to the shared poses.
 
-The [visual update](openvio_slam/estimator/msckf.py) now honors the configured chi-square confidence for individual and joint tests, checks landmark rank before eliminating three dimensions, and rejects a failed batch before changing state or covariance. The live diagnostics distinguish tracks fused from batches rejected. The benchmark's historical `accepted` field counts tracks passing the first test. Use `fused_tracks` for the number actually used.
+The [visual update](../../../openvio_slam/estimator/msckf.py) now honors the configured chi-square confidence for individual and joint tests, checks landmark rank before eliminating three dimensions, and rejects a failed batch before changing state or covariance. The live diagnostics distinguish tracks fused from batches rejected. The benchmark's historical `accepted` field counts tracks passing the first test. Use `fused_tracks` for the number actually used.
 
 For a tall measurement matrix with n columns, compute QR on the augmented matrix `[H r]`. The upper n rows contain the compressed measurement and residual. The final diagonal element squared, divided by pixel variance, gives the remaining innovation energy. Those directions have no Kalman gain but still contribute to the statistical test. Use the original residual dimension for the threshold. One linear solve supplies the gain and compressed innovation statistic. A single invalid batch is skipped as a unit, which can also discard good tracks. There is no hard cap on correction size.
 
@@ -106,11 +106,11 @@ Resetting a dozen camera blocks one by one added Python work to the stationary v
 
 For the full 62.94 s repeat, I pinned sequential replay to one logical CPU with one BLAS thread, one OpenCV thread, fitted mounting, −47 ms timing and tracing disabled. Run order was old, new, new, old. The original CPU times were 8.396 and 8.066 s. Updated CPU times were 8.833 and 7.685 s. The means differ by around 0.3%, smaller than the variation between runs. This comparison excludes reading the bag and the live ROS and camera stack.
 
-The [synthetic motion check](tools/check_motion.py) now accepts multiple seeds. For 20 matched 12 s trials (seeds 103–122), pooled position RMSE was 109.97 mm originally and 109.72 mm afterward. The median trial moved from 85.44 to 85.87 mm. Thirteen trials improved and seven worsened. Both variants passed 3,600 of 3,840 tracks individually. These trials use known trajectories and injected measurement noise. They bypass the phone, tracking and startup. This is a regression test with no clear translation gain.
+The [synthetic motion check](../../../tools/check_motion.py) now accepts multiple seeds. For 20 matched 12 s trials (seeds 103–122), pooled position RMSE was 109.97 mm originally and 109.72 mm afterward. The median trial moved from 85.44 to 85.87 mm. Thirteen trials improved and seven worsened. Both variants passed 3,600 of 3,840 tracks individually. These trials use known trajectories and injected measurement noise. They bypass the phone, tracking and startup. This is a regression test with no clear translation gain.
 
 ### Replay instructions
 
-Source ROS 2 and the workspace. Follow [the mount preparation and timing steps](TIMESTAMP_SYNC.md#reproduce-the-comparison) to set FIRST, REPEAT and create the temporary fitted YAML and JSON. Use a clean directory for each revision and setting. For a comparison with the baseline, run the same benchmark from a separate checkout of 3524089. The original replay has no joint diagnostic. Compare one setting at a time with the same original image stamps. The identity setting omits the YAML override. The default also omits the time shift.
+Source ROS 2 and the workspace. Follow [the mount preparation and timing steps](../02-timing/synchronization.md#reproduce-the-comparison) to set FIRST, REPEAT and create the temporary fitted YAML and JSON. Use a clean directory for each revision and setting. For a comparison with the baseline, run the same benchmark from a separate checkout of 3524089. The original replay has no joint diagnostic. Compare one setting at a time with the same original image stamps. The identity setting omits the YAML override. The default also omits the time shift.
 
 ```bash
 export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=87
@@ -145,13 +145,13 @@ raise SystemExit(pytest.main(["-q", *files]))
 PY
 ```
 
-The [consistency tests](tests/test_visual_consistency.py) also check that projected visual constraints leave common global translation and yaw unconstrained at a single linearization. That check is local. It cannot prove long-term observability consistency across changing linearization points. The main remaining risks are the unverified rigid transform, large position corrections on some turns, the existing scale fallback and the lack of an independently measured path. Validate those before enabling a new mounting configuration or claiming metric SLAM accuracy.
+The [consistency tests](../../../tests/test_visual_consistency.py) also check that projected visual constraints leave common global translation and yaw unconstrained at a single linearization. That check is local. It cannot prove long-term observability consistency across changing linearization points. The main remaining risks are the unverified rigid transform, large position corrections on some turns, the existing scale fallback and the lack of an independently measured path. Validate those before enabling a new mounting configuration or claiming metric SLAM accuracy.
 
 ## 5. Isolate the attitude drift on the physical rig | 27 December 2026
 
 We froze the first December 26 board fit for the estimator, with the
 recorded camera model, zero time shift and a 250 ms warmup. This is the
-mount-only experiment in the [rig report](RIG_CALIBRATION.md). To measure
+mount-only experiment in the [rig report](../04-rig/extrinsics.md). To measure
 error, convert every state with the same first-fit rotation and ruler arm
 (−16, +50, +100) mm. Use every common accepted PnP timestamp per recording
 and align with a rigid transform on the first 0.5 s. The board is a camera
@@ -193,7 +193,7 @@ identifying the physical cause of every bad observation.
 
 For full MCAP controls use the same arguments as the mount-only run and
 add `--control no-visual` or `--control gyro` to
-[benchmark_vio.py](tools/benchmark_vio.py). Keep planar constraints off.
+[benchmark_vio.py](../../../tools/benchmark_vio.py). Keep planar constraints off.
 Use `--trace-updates` separately for dense batch statistics, actual rotation
 and bias changes. Suppressed batches count as rejected. The controls still
 track features and are intended for accuracy comparisons only.
@@ -231,8 +231,8 @@ including camera clones.
    subtraction would be incorrect with K′. The weight depends on the
    observed residual, so this is a robust covariance approximation.
 
-The [filter](openvio_slam/estimator/msckf.py) uses a cached chi-square
-threshold. `estimator.attitude_confidence` in [slam.yaml](config/slam.yaml)
+The [filter](../../../openvio_slam/estimator/msckf.py) uses a cached chi-square
+threshold. `estimator.attitude_confidence` in [slam.yaml](../../../config/slam.yaml)
 defaults to 0.99. Set it to 1 to disable. The visual correction and gyro
 bias are linked by the filter. No independent angle clip, fixed bias
 or second measurement was introduced.

@@ -17,3 +17,11 @@ shrinking old Git objects.
 The pre-migration check uses ROS 2 Jazzy, the recorded December 29
 Indoor15 sideways run, the Uno/phone rig, one native math thread,
 250 ms replay warmup and map tracing. No real serial port is needed.
+
+## Phase 2 · Collect the learning material
+
+Moved the 22 root reports and guides, five original design files and
+seven figures into [the documentation library](README.md). The reference
+checkout passed 237 Python tests. Its 72.92 s sideways replay produced
+1,039 state samples and 1,172 map admissions with zero resets. The
+recording and reference trace remain local.
