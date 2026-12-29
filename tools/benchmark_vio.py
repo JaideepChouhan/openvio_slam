@@ -61,6 +61,40 @@ def load(node, path, warmup_ms=0, portrait_v7=False, camera=None):
     return events
 
 
+def bracket_live_images(events, camera_shift_ns, live_stamps):
+    """Feed a recorded pose's right IMU bracket before its image.
+
+    The live worker can wait for IMU callbacks. An offline single-thread
+    replay cannot. Preserve both stream orders and never invent samples.
+    Keep startup frames in arrival order, without borrowing future IMU.
+    """
+    from collections import deque
+
+    pending = deque()
+    latest = None
+    allowed = set(live_stamps)
+    for event in events:
+        _, topic, msg = event
+        if topic == "/imu":
+            stamp = msg.header.stamp
+            latest = stamp.sec * 10**9 + stamp.nanosec
+            yield event
+            while pending and pending[0][0] <= latest:
+                yield pending.popleft()[1]
+        else:
+            stamp = msg[0]
+            ns = stamp.sec * 10**9 + stamp.nanosec
+            if ns > live_stamps[-1]:
+                continue
+            target = ns + camera_shift_ns
+            if pending or (ns in allowed and (latest is None or latest < target)):
+                pending.append((target, event))
+            else:
+                yield event
+    if pending:
+        raise ValueError("Missing right IMU bracket for recorded pose")
+
+
 def batch_stats(tracks, covariance, variance):
     """Independent dense diagnostic before QR. Includes residuals removed by compression."""
     from scipy.stats import chi2
@@ -72,7 +106,7 @@ def batch_stats(tracks, covariance, variance):
 
 
 def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, trace_zupt=False,
-           trace_map=False, live_stamps=None):
+           trace_map=False, live_stamps=None, match_odom=False):
     if trace_zupt:
         from tools.zupt_report import StopTrace
         stop_trace = StopTrace(node)
@@ -139,6 +173,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
     pacer = getattr(node, '_pacer', None)
     active, retained = [], []
     masked = 0
+    if match_odom and live_stamps is None:
+        raise ValueError("Matching odometry requires the live image stamps")
     if live_stamps is not None:
         if (live_stamps.ndim != 1 or len(live_stamps) < 2 or
                 live_stamps.dtype.kind != 'i' or np.any(np.diff(live_stamps) <= 0)):
@@ -165,7 +201,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
     advance_ms, lags, residuals = [], [], []
     start = time.perf_counter()
     cpu = time.process_time()
-    for t, topic, msg in events:
+    stream = bracket_live_images(events, camera_shift_ns, live_stamps) if match_odom else events
+    for t, topic, msg in stream:
         tick = time.perf_counter()
         if topic == "/imu":
             node._imu_callback(msg)
@@ -200,7 +237,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
                     msckf = instrument(node._msckf)
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             node._process_frame(stamp, node._camera_model.undistort_image(gray))
-            if node._initialized:
+            # Initialization itself does not publish /odom.
+            if node._initialized and (not match_odom or node._frame_id > 0):
                 sample = getattr(node, '_visual_sample', None)
                 if sample is not None:
                     velocities.append(sample)
@@ -218,6 +256,8 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
                         raw[:3], raw[3:6], raw[6:10] = motion.position, motion.velocity, motion.quaternion
                 states.append(raw)
         times[topic].append(1000 * (time.perf_counter() - tick))
+    if match_odom and not np.array_equal(image_ns, live_stamps):
+        raise ValueError("Replay does not reproduce live pose stamps. Check startup, pacing and IMU coverage")
     if live_stamps is not None and not matched:
         raise ValueError("No matching live pose stamps for this replay")
     seconds = time.process_time() - cpu
@@ -296,7 +336,11 @@ def main():
     parser.add_argument("--trace-map", action="store_true",
                         help="Save bounded sparse map observations for indoor_report.py")
     parser.add_argument("--rig-yaml", type=Path, help="Apply full profile to matching images")
+    parser.add_argument("--match-odom", action="store_true",
+                        help="Require the exact recorded pose sequence and allow its right IMU brackets")
     args = parser.parse_args()
+    if args.match_odom and not args.live_mask:
+        parser.error("--match-odom requires --live-mask from a continuous recording")
     camera = None
     if args.rig_yaml:
         if args.extrinsic_yaml or args.camera_shift_ms or args.portrait_v7:
@@ -321,7 +365,7 @@ def main():
     try:
         data = replay(node, load(node, args.bag, args.warmup_ms, args.portrait_v7, camera),
                       round(args.camera_shift_ms * 1e6), args.trace_updates, args.control, args.trace_zupt,
-                      args.trace_map, live_stamps)
+                      args.trace_map, live_stamps, args.match_odom)
         np.savez(args.output, **data)
         if args.reference:
             with np.load(args.reference) as ref:

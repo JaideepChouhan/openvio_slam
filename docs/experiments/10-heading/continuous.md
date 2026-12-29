@@ -54,3 +54,50 @@ A zero-velocity correction observes linear velocity. Even perfect zero
 velocity leaves rotation about gravity unobserved. The next experiment
 checks whether stricter visual and inertial stop evidence can support a
 zero-angular-rate model while preserving genuine motion.
+
+## 3. Reproduce the live state before changing it
+
+The original timestamp mask removed 14 dropped frames. It nevertheless
+reported 4,510 samples with **two wrong timestamps**. The single-threaded
+replay required the right IMU bracket immediately. The live worker could
+wait for the next callback. Replay lost two actual poses, counted the
+initialization frame as published and included one image after the final
+pose. This changed feature retirement and the history of Kalman updates.
+
+The new `--match-odom` option uses the recorded pose stamps to identify
+frames that the live worker actually processed. It defers those images
+until the recorded IMU covers each corrected exposure time, preserves
+stream order, excludes the initialization-only state and stops imaging at
+the last recorded pose. Missing brackets and mismatched stamp sequences
+fail the comparison. No pose values enter the estimator. This mode is
+for reproducing estimator inputs, not measuring real-time queue capacity.
+
+| Mode | Shared board poses | Position RMS | Final error | Attitude RMS |
+|---|---:|---:|---:|---:|
+| Live | 4,501 | 8.33 cm | 11.40 cm | 11.13° |
+| Unmasked sequential | 4,501 | 23.68 cm | 33.65 cm | 11.40° |
+| Original mask | 4,501 | 11.50 cm | 16.89 cm | 16.62° |
+| Matched replay | 4,501 | 8.33 cm | 11.40 cm | 11.13° |
+
+The table uses the intersection of all modes. On the full **4,510 live
+pose stamps**, the matched baseline had zero position and quaternion
+differences. World velocity agreed to 1.2 × 10⁻¹⁶ m/s after rotating
+child-frame twist. Both runs fused 1,255 tracks in 77 visual batches,
+including 15 limited batches. The online map can skip work under load.
+
+Use a continuous recording starting before camera initialization. From
+the repository root with Jazzy sourced, set `BAG` to the bag directory.
+Keep the raw camera recording local.
+
+```bash
+export ROS_DOMAIN_ID=91 ROS_LOCALHOST_ONLY=1 OPENBLAS_NUM_THREADS=1
+OUT=$(mktemp -d)
+RIG=config/uno_phone_rig.yaml
+python3 tools/benchmarking/live_trace.py "$BAG" "$RIG" "$OUT/live.npz"
+python3 tools/benchmarking/heading_audit.py "$BAG" "$OUT/paired.npz" \
+  --slam-yaml config/indoor15.yaml --rig-yaml "$RIG" --warmup-ms 250 \
+  --trace-map --live-mask "$OUT/live.npz" --match-odom
+python3 tools/calibrate_rig.py extract "$BAG" "$OUT/corners.npz" --square-mm 23
+python3 tools/benchmarking/metric_drift.py "$OUT/corners.npz" "$RIG" \
+  "$OUT/live.npz" "$OUT/paired.npz" --bag "$BAG" --motion
+```
