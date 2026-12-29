@@ -1,5 +1,7 @@
 # OpenVIO-SLAM documentation
 
+[**Repository guide**](GUIDE.md) · [Build and run](getting-started/README.md) · [Architecture](architecture/README.md) · [Math](mathematics/README.md) · [Benchmarks](benchmarks/README.md) · [Roadmap](roadmap/README.md)
+
 [Project home](../README.md) · [Migration log](MIGRATION.md) · [Hardware protocol](hardware/protocol.md)
 
 ## Follow the experiments

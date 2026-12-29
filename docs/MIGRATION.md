@@ -25,3 +25,11 @@ seven figures into [the documentation library](README.md). The reference
 checkout passed 237 Python tests. Its 72.92 s sideways replay produced
 1,039 state samples and 1,172 map admissions with zero resets. The
 recording and reference trace remain local.
+
+## Phase 3 · Create a starting point
+
+The [landing page](../README.md) links the [repository guide](GUIDE.md),
+installation, live run, offline replay, architecture, math, wiring and
+milestones. The previous README is available in the starting revision.
+The external camera bridge dependency and inconsistent license metadata
+are now explicit. No runtime behavior changed.
