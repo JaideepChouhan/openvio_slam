@@ -299,3 +299,80 @@ no firmware faults or failed checksums and an 11 ms maximum device
 interval. Verification included 230 offline Python tests, the phone
 scheduler and native guard, recovery and address tests. The serial
 protocol script was excluded from offline tests.
+
+## All five leads replaced · 29 December 2026
+
+The operator replaced VCC, GND, SDA, SCL and AD0. We kept the
+restored 400 kHz Uno firmware, 100 Hz sample target and 115200 baud
+USB link. The experimental address probes were disabled. The only
+laptop reader was the standalone serial recorder. Motor power was off.
+The previous experiment probed both addresses during a reproduced
+gap and had zero valid identity reads at 0x69.
+
+### How to interpret the spare header pins
+
+The operator reported that EDA, ECL, INT, NCS and FSYNC had no Uno
+jumper. That does not establish their electrical state on the breakout.
+The [MPU-6500 chip documentation, sections 4.1–4.2](https://product.tdk.com/system/files/dam/doc/product/sensor/mortion-inertial/imu/data_sheet/mpu-6500-datasheet2.pdf#page=19)
+is a reference for the observed 0x70 identity. The exact breakout
+schematic and onboard resistors are unverified.
+
+* EDA and ECL usually expose the auxiliary bus. The host uses SDA and SCL.
+* INT is an interrupt output. This firmware polls for IMU data.
+* In the I²C reference circuit nCS is high at the sensor's I/O supply.
+  The chip specification calls for unused FSYNC to be grounded.
+  Check the board schematic or measure existing connections before
+  adding jumpers. Do not apply Uno 5 V to these inputs.
+
+Changing the serial baud rate affects the downstream host link.
+It cannot repair a failed I²C transaction earlier in the chain. A
+100 kHz bus trial already reproduced a 1,061 ms interval. Keep those
+settings fixed while comparing harnesses. Moving the IMU to a Pi would
+change bus hardware, pull-ups, sampling and timing all at once.
+
+### Three motion runs with the replacement leads
+
+![IMU timing and forward-axis specific force for three hand motion trials](docs/imu-new-leads.png)
+
+All **34,252 valid IMU samples** in the 343.85 s capture were 10 or 11 ms
+apart on the Uno clock (99.61 Hz). There were no AA 56 fault events,
+failed checksums, repeated six-axis values or timestamp resets. The reader
+discarded one startup byte and stopped partway through the next packet.
+Three laptop arrival intervals exceeded 15 ms, up to 27.75 ms. Each
+corresponded to a 10 ms Uno interval.
+
+| Window (seconds) | Samples | Main movement (s) | Peak °/s | Max Uno / laptop interval (ms) | Faults |
+|---|---:|---:|---:|---:|---:|
+| Rest 5–65 | 5,977 | — | 1.1 | 11 / 14.24 | 0 |
+| Mixed 109–156 | 4,681 | 35.6 | 318.7 | 11 / 16.29 | 0 |
+| Slower tilts 177–247 | 6,973 | 61.0 | 134.4 | 11 / 14.25 | 0 |
+| Nose down and rolls 271–335 | 6,375 | 54.4 | 190.3 | 11 / 27.75 | 0 |
+
+Main spans run from first to last angular speed above 1°/s within the
+movement cluster, grouping pauses up to three seconds. The first span
+was shorter than the intended 45 s. All three shared one boot. For a
+strict repeat, run another timed motion test after a fresh start.
+
+Run 3 reached −8.18 m/s² using the same ten-reading forward-axis mean
+as the earlier experiment. In three separate excursions, 672 overlapping
+groups out of 6,366 reached −5 m/s² or lower without a communication
+failure. This addresses a specific weakness in the earlier repeats.
+The direction alone did not reproduce the fault.
+
+Both earlier secured-lead trials had a second-run outage (903 ms at
+400 kHz, 1,061 ms at 100 kHz). Keep the new leads, 400 kHz and 115200
+baud for the next full Indoor15 test. The results support a connection
+problem but cannot identify an individual wire. Replacing all five also
+changed connector seating and routing. Different hand movements, one
+boot, idle motors and the absence of live VIO limit the conclusion.
+This is a sensor continuity result, not an accuracy or driving test.
+
+To reproduce the window measurements, run the following on the local
+recording. Use the same analyzer on each prior file with its own windows.
+
+```bash
+for span in "5 65" "109 156" "177 247" "271 335"; do
+  read -r start end <<< "$span"
+  python3 tools/imu_report.py "$file" --start "$start" --end "$end"
+done
+```
