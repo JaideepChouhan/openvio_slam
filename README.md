@@ -257,6 +257,14 @@ three seconds and the camera check adds at least half a second. See the
 ---
 
 ## Estimator performance
+[Indoor15 retest with five new IMU leads](INDOOR15_NEW_LEADS.md)
+
+On December 29, 61,366 IMU samples spanned 616 seconds with no VIO
+reset. The longest IMU header interval was 11.1 ms. Live position RMS
+was 11.57 cm sideways and 9.37 cm forward, above the 3 cm target.
+The laptop pipeline averaged 1.28–1.41 cores. Keep the 15 FPS limit
+while investigating heading drift after motion.
+
 [Live Indoor15 pipeline benchmark and sensor fault](LIVE_INDOOR15.md)
 
 On the December 28 retest the mounted phone delivered 15 FPS on the
