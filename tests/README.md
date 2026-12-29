@@ -10,7 +10,7 @@ bash tests/check.sh
 
 The [same suite runs on GitHub](../.github/workflows/ci.yml). It checks
 relative Markdown links, runs pytest, exercises the phone frame scheduler
-and compiles the MPU guard and Uno recovery simulations. The simulated Uno
+and compiles the MPU guard and Uno recovery simulations. A [recorded IMU test](regression/test_imu_fixture.py) reads 5,259 samples from the [bundled bag](../tools/calibration/imu_noise_calibration/imu_static_new). The simulated Uno
 runs with and without the AD0 probe. Temporary executables are removed at exit.
 
 | Scope | What it exercises | Focused command from the repository root |

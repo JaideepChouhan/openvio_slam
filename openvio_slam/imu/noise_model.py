@@ -271,7 +271,7 @@ class IMUNoiseModel:
     def default_phone(cls) -> 'IMUNoiseModel':
         """
         Default parameters for a typical Android smartphone IMU.
-        Good starting point; calibrate with tools/imu_noise_calibration.py.
+        See tools/calibration/imu_noise_calibration/imu_noise_calibration.py.
         """
         return cls(
             gyro_noise      = 0.005,

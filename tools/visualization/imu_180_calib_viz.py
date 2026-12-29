@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 IMU data analysis with calibration noise parameters.
-Usage: python3 imu_analysis_with_calib.py imu_180.csv
+Usage: python3 imu_180_calib_viz.py imu_180.csv
 """
 
 import sys
@@ -21,7 +21,7 @@ GRAVITY         = 9.81
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python3 imu_analysis_with_calib.py <imu_csv_file>")
+        print("Usage: python3 imu_180_calib_viz.py <imu_csv_file>")
         sys.exit(1)
 
     csv_file = sys.argv[1]

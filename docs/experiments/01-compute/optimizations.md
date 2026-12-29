@@ -85,7 +85,7 @@ Over a 60-second counter interval, 5,976 IMU callbacks gave 99.6 Hz. The node pr
 The reference replay accepted no feature constraints. To exercise moving visual updates, run this after the reproduction steps above.
 
 ```bash
-motion="$PWD/tools/check_motion.py"
+motion="$PWD/tools/diagnostics/check_motion.py"
 export OPENBLAS_NUM_THREADS=1
 (cd "$out/base" && python3 "$motion" "$out/motion-ref.npz")
 python3 "$motion" "$out/motion.npz" --reference "$out/motion-ref.npz"

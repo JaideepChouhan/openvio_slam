@@ -5,9 +5,9 @@ timestamp (seconds), gx, gy, gz, ax, ay, az
 All values in rad/s and m/s².
 
 Usage:
-    python3 extract_imu_csv.py <bag_directory> [output_csv]
+    python3 extract_imu.py <bag_directory> [output_csv]
 Example:
-    python3 extract_imu_csv.py ./imu_static imu_static.csv
+    python3 extract_imu.py ./imu_static imu_static.csv
 """
 
 import sys
@@ -19,7 +19,7 @@ from sensor_msgs.msg import Imu
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python3 extract_imu_csv.py <bag_dir> [output.csv]")
+        print("Usage: python3 extract_imu.py <bag_dir> [output.csv]")
         sys.exit(1)
 
     bag_dir = sys.argv[1]

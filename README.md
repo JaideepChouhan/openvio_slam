@@ -28,11 +28,11 @@ our test platform. You can run the software checks without the robot.
 
 ## Try it without hardware
 
-From the repository root in a [configured ROS 2 Jazzy environment](docs/getting-started/README.md), run the software suite.
+From the repository root in a [configured ROS 2 Jazzy environment](docs/getting-started/README.md), run the [software suite](tests/README.md).
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q
+bash tests/check.sh
 ```
 
 For the robot, start with the [wiring diagram](docs/hardware/README.md)
@@ -47,7 +47,7 @@ camera bridge comes from the separate `slam_project` package.
 | Understand a correction | [Mathematics and references](docs/mathematics/README.md) |
 | Reproduce a result | [Indoor15 benchmark guide](docs/benchmarks/README.md) |
 | Learn how we found a bottleneck | [Ten experiment topics](docs/README.md) |
-| Find a moved file | [Repository guide](docs/GUIDE.md) · [Migration history](docs/MIGRATION.md) |
+| Find a moved file | [Repository guide](docs/GUIDE.md) · [Old and new paths](docs/MIGRATION.md#find-a-moved-file) |
 
 The Uno publishes 43-byte packets with an XOR checksum. The serial node
 handles timestamp wrap-around and reports a `DiagnosticArray` on

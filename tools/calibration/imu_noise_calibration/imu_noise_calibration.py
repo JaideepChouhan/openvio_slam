@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-tools/imu_noise_calibration.py
+tools/calibration/imu_noise_calibration/imu_noise_calibration.py
 ================================
 Estimate IMU noise parameters via Allan Variance from a stationary recording.
 
 Usage:
     # Record 5-10 min stationary:
-    ros2 bag record -o imu_static /imu/data
-    # Extract to CSV (time,gx,gy,gz,ax,ay,az), then:
-    python3 tools/imu_noise_calibration.py --data imu_static.csv --rate 200
+    ros2 bag record -o imu_static /imu
+    python3 tools/calibration/imu_noise_calibration/extract_imu.py imu_static imu_static.csv
+    # Use the measured sampling rate for this recording.
+    python3 tools/calibration/imu_noise_calibration/imu_noise_calibration.py --data imu_static.csv --rate 100
 
 Output: recommended values for config/slam.yaml
 """

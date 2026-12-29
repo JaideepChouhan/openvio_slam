@@ -1,6 +1,6 @@
 # Repository guide
 
-[Home](../README.md) · [First run](getting-started/README.md) · [All reports](README.md) · [Migration log](MIGRATION.md)
+[Home](../README.md) · [First run](getting-started/README.md) · [All reports](README.md) · [Moved files](MIGRATION.md#find-a-moved-file) · [Verification](MIGRATION.md#indoor15-replay-comparison)
 
 OpenVIO-SLAM is a single ROS 2 package. Build it from the workspace
 directory. Run tests and utilities from the checkout root. The Python
