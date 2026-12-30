@@ -7,7 +7,7 @@ These are proposed milestones. They do not assign release tags.
 | Goal | Evidence needed |
 |---|---|
 | Reliable acquisition | Repeat long IMU and camera runs through movement and power cycles. Retest under motor vibration separately. |
-| Calibrated Indoor15 | Record continuously from startup through turns and stops. Validate the [bias change](../experiments/10-heading/drift.md) against the live trajectory. |
+| Calibrated Indoor15 | Trace the [99 frames during a turn](../benchmarks/indoor15/dec-30.md#where-position-first-diverged) where metric tracking gave way to raw filter increments. Retest both continuous recordings. |
 | Consistent odometry | On both moving board runs reach ≤3 cm position RMS, ≤3 cm endpoint error and ≤2° attitude RMS. Test a scene with the board masked from tracking. |
 | Pi 5 deployment | Run the complete 15 FPS stack for 15 minutes with one dashboard client. Target two mean cores, below three at p95 and ≤512 MiB PSS without sustained growth or throttling. |
 | Reliable mapping | Measure repeatable depth accuracy over distance bands before increasing the point budget or frame rate. |

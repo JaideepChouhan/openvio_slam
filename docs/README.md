@@ -21,13 +21,14 @@ from the repository root unless a report says otherwise.
 | 07 | Is the rig moving? | [Zero velocity](experiments/07-motion/zero-velocity.md) · [Visual velocity](experiments/07-motion/visual-velocity.md) |
 | 08 | Can the system measure distance? | [Metric motion](experiments/08-scale/motion.md) · [Natural scenes](experiments/08-scale/natural-scenes.md) |
 | 09 | What changes when frames drop? | [Selection and queues](experiments/09-frames/selection.md) |
-| 10 | Why does heading drift after stopping? | [Gyro bias and replay results](experiments/10-heading/drift.md) · [Continuous 15 FPS run](experiments/10-heading/continuous.md) |
+| 10 | Why does heading drift after stopping? | [Gyro bias and replay results](experiments/10-heading/drift.md) · [Continuous 15 FPS run](experiments/10-heading/continuous.md) · [Live validation](benchmarks/indoor15/dec-30.md) |
 
 ## Compare runs
 
 Start with the [Indoor15 profile and acceptance targets](benchmarks/indoor15/profile.md).
 Compare the [December 28 baseline](benchmarks/indoor15/dec-28.md)
-with the [December 29 wiring retest](benchmarks/indoor15/dec-29.md).
+with the [December 29 wiring retest](benchmarks/indoor15/dec-29.md) and
+the [December 30 heading validation](benchmarks/indoor15/dec-30.md).
 The [Pi compute budget](benchmarks/raspberry-pi/budget.md) describes
 the deployment target and the limits of laptop measurements.
 

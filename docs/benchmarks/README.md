@@ -1,6 +1,6 @@
 # Benchmark guide
 
-[Indoor15 targets](indoor15/profile.md) · [December 28](indoor15/dec-28.md) · [December 29](indoor15/dec-29.md) · [Pi budget](raspberry-pi/budget.md)
+[Indoor15 targets](indoor15/profile.md) · [December 28](indoor15/dec-28.md) · [December 29](indoor15/dec-29.md) · [December 30](indoor15/dec-30.md) · [Pi budget](raspberry-pi/budget.md)
 
 ## Replay a local recording
 

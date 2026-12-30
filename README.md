@@ -22,8 +22,8 @@ our test platform. You can run the software checks without the robot.
 | Capability | Evidence |
 |---|---|
 | Camera and IMU | [December 29 run](docs/benchmarks/indoor15/dec-29.md) recorded **61,366 IMU samples over 616 s** at 99.615 Hz with no VIO reset. |
-| Compute | The running stack averaged **1.28–1.41 laptop cores** across five windows. [Pi 5 measurements](docs/benchmarks/raspberry-pi/budget.md) are pending. |
-| Pose | The last live board test measured **11.57 cm sideways** and **9.37 cm forward** position RMS. Both exceed our 3 cm target. A [subsequent gyro-bias change](docs/experiments/10-heading/drift.md) improved three of four replays. Live validation is pending. |
+| Compute | The seven components averaged **1.42–1.43 laptop cores** across two [live windows](docs/benchmarks/indoor15/dec-30.md). [Pi 5 measurements](docs/benchmarks/raspberry-pi/budget.md) are pending. |
+| Pose | On the [December 30 recording](docs/benchmarks/indoor15/dec-30.md), the heading correction reduced attitude RMS from **11.36° to 4.37°**. Position RMS rose from **6.42 to 7.43 cm**. Both miss the 2° and 3 cm targets. |
 | Mapping | The current pipeline publishes a local sparse point cloud. Persistent mapping, loop closure and autonomous navigation remain integration milestones. |
 
 ## Try it without hardware
