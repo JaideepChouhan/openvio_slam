@@ -12,7 +12,7 @@ from the repository root unless a report says otherwise.
 
 | Stage | Question | Evidence |
 |---|---|---|
-| 01 | Where does the CPU time go? | [Initial investigation](experiments/01-compute/baseline.md) · [Optimizations](experiments/01-compute/optimizations.md) |
+| 01 | Where does the CPU time go? | [Initial investigation](experiments/01-compute/baseline.md) · [Optimizations](experiments/01-compute/optimizations.md) · [CPU cores and frame loss](experiments/01-compute/multicore.md) |
 | 02 | Do the sensors agree on time? | [Clock alignment](experiments/02-timing/synchronization.md) |
 | 03 | Are the visual corrections consistent? | [MSCKF checks](experiments/03-msckf/consistency.md) |
 | 04 | How does the camera sit relative to the IMU? | [Rig calibration](experiments/04-rig/extrinsics.md) |

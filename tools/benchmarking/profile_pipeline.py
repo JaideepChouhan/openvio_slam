@@ -43,10 +43,33 @@ def cpu_time(group):
     return total
 
 
-def sample(groups, seconds, interval, node=None):
+def thread_times(groups):
+    return {label: {(p.pid, t.id): t.user_time + t.system_time
+                    for p in processes for t in p.threads()}
+            for label, processes in groups.items()}
+
+
+def busiest_threads(before, after, elapsed):
+    """Use only threads present at both boundaries. Process totals include churn."""
+    result = {}
+    for label, current in after.items():
+        previous = before[label]
+        common = previous.keys() & current.keys()
+        if not common:
+            continue
+        delta, pid, tid = max((current[k] - previous[k], *k) for k in common)
+        result[label] = dict(pid=pid, tid=tid, cpu_pct=round(100 * delta / elapsed, 2))
+    return result
+
+
+def sample(groups, seconds, interval, node=None, threads=False):
     labels = sorted(groups)
     rows = []
     last = np.array([cpu_time(groups[k]) for k in labels])
+    if threads:
+        detail = []
+        previous = thread_times(groups)
+        psutil.cpu_percent(percpu=True)  # prime the host-wide counters
     start = prev = time.monotonic()
     for step in range(1, seconds // interval + 1):
         deadline = start + interval * step
@@ -59,6 +82,12 @@ def sample(groups, seconds, interval, node=None):
         now = time.monotonic()
         current = np.array([cpu_time(groups[k]) for k in labels])
         rows.append(100 * (current - last) / (now - prev))
+        if threads:
+            snapshot = thread_times(groups)
+            detail.append(dict(end_ns=time.time_ns(),
+                               host_logical_cpu_pct=psutil.cpu_percent(percpu=True),
+                               busiest_thread=busiest_threads(previous, snapshot, now - prev)))
+            previous = snapshot
         prev, last = now, current
     cpu = np.array(rows)
     data = {}
@@ -68,11 +97,14 @@ def sample(groups, seconds, interval, node=None):
                          cpu_pct=round(float(cpu[:, i].mean()), 2),
                          pss_mib=round(mem / 2**20, 2))
     totals = cpu.sum(axis=1)
-    return dict(seconds=seconds, interval_s=interval, components=data,
-                missing=sorted(set(COMPONENTS.values()) - set(groups)),
-                cpu_pct=round(float(totals.mean()), 2),
-                cpu_p95_pct=round(float(np.percentile(totals, 95)), 2),
-                pss_mib=round(sum(g['pss_mib'] for g in data.values()), 2))
+    result = dict(seconds=seconds, interval_s=interval, components=data,
+                  missing=sorted(set(COMPONENTS.values()) - set(groups)),
+                  cpu_pct=round(float(totals.mean()), 2),
+                  cpu_p95_pct=round(float(np.percentile(totals, 95)), 2),
+                  pss_mib=round(sum(g['pss_mib'] for g in data.values()), 2))
+    if threads:
+        result['thread_samples'] = detail
+    return result
 
 
 def main():
@@ -80,6 +112,8 @@ def main():
     parser.add_argument('--seconds', type=int, default=60)
     parser.add_argument('--interval', type=int, default=2)
     parser.add_argument('--odom', action='store_true')
+    parser.add_argument('--threads', action='store_true',
+                        help='Log host CPU use and busiest thread per component each interval')
     args = parser.parse_args()
     if min(args.interval, args.seconds) <= 0 or args.seconds % args.interval:
         parser.error('Use positive seconds divisible by the sample interval')
@@ -98,7 +132,7 @@ def main():
             stamps.append((h.sec * 10**9 + h.nanosec, time.time_ns()))
         node.create_subscription(Odometry, '/odom', receive, 100)
     try:
-        result = sample(groups, args.seconds, args.interval, node)
+        result = sample(groups, args.seconds, args.interval, node, threads=args.threads)
         if args.odom:
             if len(stamps) < 2 or stamps[-1][0] <= stamps[0][0]:
                 raise RuntimeError('No usable odometry span')
