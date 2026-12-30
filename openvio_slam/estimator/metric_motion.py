@@ -35,6 +35,8 @@ class MetricMotion:
         self.raw = self.position.copy()
         self.started = self.active = False
         self.scale = None
+        self._fit_deadline = None
+        self._prior_deadline = None
         self._anchor(self.origin_R, ns)
 
     def _anchor(self, R, ns):
@@ -50,19 +52,41 @@ class MetricMotion:
         o = self.observer
         return .5 * o.relative_depth * ((self.origin_R @ o.R - R) @ o.ic[:, 2])
 
+    @property
+    def continuing(self):
+        return self._prior_deadline is not None
+
+    def _update_scale(self, ns, sample):
+        o = self.observer
+        if o.step is None or o.conflicts >= 2 or not o.fit or ns - o.fit[-1][0] > o.FIT_NS:
+            self.scale = None
+        elif sample is not None:
+            self.scale = sample.depth_m / o.relative_depth
+            self._fit_deadline = o.fit[-1][0] + o.FIT_NS
+            self._prior_deadline = None
+        elif o.start_ns == ns:
+            # Expiry can destabilize a pooled fit even as a new admitted
+            # change confirms the active scale. Keep the original deadline
+            # and never create a new velocity sample from this continuation.
+            if self.active and (self.continuing or o.fit[-1][0] == ns):
+                self._prior_deadline = o.prior_deadline_ns(self.scale, ns)
+            else:
+                self._prior_deadline = None
+            if not self.continuing:
+                self.scale = None
+        if self.continuing and (self.scale is None or
+                                ns > min(self._fit_deadline, self._prior_deadline) or
+                                not .1 < self.scale * o.relative_depth <= self.limits.max_depth_m):
+            self.scale = None
+            self._prior_deadline = None
+
     def update(self, ns, state, sample):
         o = self.observer
         R = state.R_GI
         dt = (ns-self.ns)*1.e-9
         self.ns = ns
         was_active = self.active
-        if o.step is None or o.conflicts >= 2 or not o.fit or ns-o.fit[-1][0] > o.FIT_NS:
-            self.scale = None
-        elif sample is not None:
-            self.scale = sample.depth_m / o.relative_depth
-        elif o.start_ns == ns:
-            # A completed block explicitly failed the fit quality test.
-            self.scale = None
+        self._update_scale(ns, sample)
         if o.step is not None:
             step = self.origin_R @ o.step
             self.displacement += step

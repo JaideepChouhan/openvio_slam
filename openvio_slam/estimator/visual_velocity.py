@@ -165,16 +165,33 @@ class VisualVelocity:
             self.has_scale = True
         return sample
 
-    def _compatible(self, ns, xx, xy, yy):
-        """Can an inconclusive change coexist with the last accepted scale?"""
-        scale = self._validated_scale
-        if (scale is None or len(self.fit) < 2 or self.conflicts >= 2
-                or ns - self.fit[0][0] > self.FIT_NS):
-            return False
+    @staticmethod
+    def _supports(scale, xx, xy, yy):
         # At the previous scale, require ||scale*x - y|| to be smaller
         # than BOTH signal norms. A large magnitude mismatch or an opposing
         # direction still counts as a conflict. No new evidence is added.
         return 2 * scale * xy > max(scale * scale * xx, yy)
+
+    def _compatible(self, ns, xx, xy, yy):
+        """Can an inconclusive change coexist with the last accepted scale?"""
+        return (self._validated_scale is not None and len(self.fit) >= 2
+                and self.conflicts < 2 and ns - self.fit[0][0] <= self.FIT_NS
+                and self._supports(self._validated_scale, xx, xy, yy))
+
+    def prior_deadline_ns(self, scale, ns):
+        """Require the newest admitted change and another live one to agree."""
+        if len(self.fit) < 2 or self.conflicts >= 2:
+            return None
+        rows = reversed(self.fit)
+        t, xx, xy, yy = next(rows)
+        if not self._supports(scale, xx, xy, yy):
+            return None
+        for t, xx, xy, yy in rows:
+            if ns - t > self.FIT_NS:
+                break
+            if self._supports(scale, xx, xy, yy):
+                return t + self.FIT_NS
+        return None
 
     def _estimate(self, start, ns, block):
         def change(a, b):

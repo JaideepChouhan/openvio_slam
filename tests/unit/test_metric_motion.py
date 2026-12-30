@@ -143,3 +143,68 @@ def test_ros_uses_output_pose_for_odometry_path_tf_and_body_twist():
     np.testing.assert_allclose([tf.translation.x, tf.translation.y, tf.translation.z], m.position)
     v = odom.twist.twist.linear
     np.testing.assert_allclose([v.x, v.y, v.z], m.rotation.T @ m.velocity)
+
+
+def begin_continuation():
+    m, s, o = rig()
+    # A strict fit with two consistent rows. A newly accepted change still
+    # supports this scale even though the pooled fit stopped producing samples.
+    frame(m, s, o, np.zeros(3), .6)
+    o.fit.clear()
+    o.fit.extend([(0, 1., .6, .36), (m.ns, 1., .6, .36)])
+    o.start_ns = m.ns + 50_000_000
+    o.fit.append((o.start_ns, 1., .55, .55**2))
+    frame(m, s, o, np.array([.01, 0., 0.]))
+    assert m.active and m.continuing
+    assert m.scale == pytest.approx(.6)
+    np.testing.assert_allclose(m.velocity, [.12, 0., 0.])
+    return m, s, o
+
+
+def test_continuation_keeps_original_deadline_and_releases_on_new_fit():
+    m, s, o = begin_continuation()
+    original_deadline = m._fit_deadline
+    o.start_ns = m.ns + 50_000_000
+    o.fit.append((o.start_ns, 1., .57, .57**2))
+    frame(m, s, o, np.zeros(3))
+    assert m.continuing and m._fit_deadline == original_deadline
+    frame(m, s, o, np.zeros(3), .7)
+    assert m.active and not m.continuing
+    assert m.scale == pytest.approx(.7)
+
+
+@pytest.mark.parametrize('failure', ['missing', 'conflicts', 'expired', 'range', 'incompatible'])
+def test_continuation_fails_closed_and_does_not_restart_itself(failure):
+    m, s, o = begin_continuation()
+    if failure == 'conflicts':
+        o.conflicts = 2
+    elif failure == 'range':
+        o.relative_depth = 3.
+    elif failure == 'expired':
+        # The newest support survives past the old fit's expiry.
+        m.ns = m._fit_deadline
+    elif failure == 'incompatible':
+        o.start_ns = m.ns + 50_000_000
+        o.fit.append((o.start_ns, 1., 2., 4.))
+    frame(m, s, o, None if failure == 'missing' else np.zeros(3))
+    assert not m.active and not m.continuing and m.scale is None
+    o.relative_depth = 1.
+    o.conflicts = 0
+    o.start_ns = m.ns + 50_000_000
+    o.fit.append((o.start_ns, 1., .6, .36))
+    frame(m, s, o, np.zeros(3))
+    assert not m.active
+
+
+def test_continuation_requires_new_admission_and_two_compatible_live_rows():
+    m, s, o = rig()
+    frame(m, s, o, np.zeros(3), .6)
+    o.fit.clear()
+    o.fit.extend([(0, 1., .6, .36), (m.ns, 1., .6, .36)])
+    o.start_ns = m.ns + 50_000_000
+    frame(m, s, o, np.zeros(3))
+    assert not m.active  # No new change at the end of this block.
+    assert o.prior_deadline_ns(.6, o.FIT_NS) == o.FIT_NS
+    assert o.prior_deadline_ns(.6, o.FIT_NS + 1) is None
+    o.fit[0] = (0, 1., 2., 4.)
+    assert o.prior_deadline_ns(.6, m.ns) is None
