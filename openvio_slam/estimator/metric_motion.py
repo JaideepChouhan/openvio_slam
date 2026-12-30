@@ -22,6 +22,11 @@ class MetricMotion:
     display triangulation without feeding the same pixels back to the filter.
     """
 
+    # Only the alignment between the output and its reference is limited.
+    # Physical translation and body twist do not share this budget.
+    CORRECTION_MPS = .05
+    MAX_PENDING_M = .10
+
     def __init__(self, state, observer, limits, ns):
         self.observer = observer
         self.limits = limits
@@ -33,6 +38,7 @@ class MetricMotion:
         self.position = state.p_GI.copy()
         self.velocity = state.v_GI.copy()
         self.raw = self.position.copy()
+        self._reference = self.position.copy()
         self.started = self.active = False
         self.scale = None
         self._fit_deadline = None
@@ -41,7 +47,7 @@ class MetricMotion:
 
     def _anchor(self, R, ns):
         self.start_ns = ns
-        self.center = self.position + R @ self.observer.arm
+        self.center = self._reference + R @ self.observer.arm
         self.displacement = np.zeros(3)
         self.axis_error = self._axis_error(R)
 
@@ -80,6 +86,21 @@ class MetricMotion:
             self.scale = None
             self._prior_deadline = None
 
+    def _advance_output(self, delta, dt):
+        # Keep one bounded residual through handoffs. A correction to the
+        # filter's past trajectory is not an instantaneous body movement.
+        predicted = self.position + delta
+        residual = self._reference - predicted
+        distance = np.linalg.norm(residual)
+        limit = self.CORRECTION_MPS * dt
+        if distance <= limit:
+            self.position = self._reference.copy()
+            return
+        direction = residual / distance
+        self.position = predicted + limit * direction
+        if distance - limit > self.MAX_PENDING_M:
+            self._reference = self.position + self.MAX_PENDING_M * direction
+
     def update(self, ns, state, sample):
         o = self.observer
         R = state.R_GI
@@ -110,13 +131,17 @@ class MetricMotion:
             # Bound the speed of scale/attitude corrections. Never snap to
             # the first fit or treat alignment corrections as physical twist.
             delta = (R @ o.R.T) @ (self.scale*o.step - o.lever_step)
-            correction = target - self.position - delta
-            gain = min(1., dt/.5, .05*dt/max(np.linalg.norm(correction), 1.e-12))
-            self.position += delta + gain*correction
+            correction = target - self._reference - delta
+            gain = min(1., dt/.5, self.CORRECTION_MPS*dt/max(np.linalg.norm(correction), 1.e-12))
+            self._reference += delta + gain*correction
             self.velocity = delta/dt
         else:
-            self.position += state.p_GI - self.raw
+            self._reference += state.p_GI - self.raw
+            # Velocity represents the right endpoint. Do not extrapolate it
+            # across a gap longer than the observer can track.
+            delta = state.v_GI * dt if dt <= o.MAX_PAIR_NS * 1.e-9 else np.zeros(3)
             self.velocity = state.v_GI.copy()
+        self._advance_output(delta, min(dt, o.MAX_PAIR_NS * 1.e-9))
         self.raw = state.p_GI.copy()
         if (o.step is None or (was_active and not self.active) or o.conflicts >= 2 or
                 (not self.active and ns-self.start_ns >= o.FIT_NS) or
@@ -132,8 +157,6 @@ class MetricMotion:
     def cameras(self, state):
         """Anchor all views to the current camera using one consistent scale."""
         if not self.active:
-            if not self.started:
-                return list(state.camera_window)
             align = self.rotation @ state.R_GI.T
             return [_View(c.frame_id, align @ c.R_GC, self.position + align @ (c.p_GC-self.raw))
                     for c in state.camera_window]

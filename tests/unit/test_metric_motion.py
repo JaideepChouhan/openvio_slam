@@ -42,7 +42,7 @@ def test_bootstrap_limits_correction_and_keeps_filter_and_twist_separate():
     assert len(m.cameras(s)) == 1
 
 
-def test_local_map_uses_one_scale_and_bounded_history_then_falls_back_by_increment():
+def test_local_map_uses_one_scale_and_follows_the_continuous_output_in_fallback():
     m, s, o = rig()
     for _ in range(8):
         frame(m, s, o, np.array([.01, 0., 0.]), .6)
@@ -57,7 +57,9 @@ def test_local_map_uses_one_scale_and_bounded_history_then_falls_back_by_increme
     s.p_GI[0] += .025
     frame(m, s, o, None)
     assert not m.active and not m.window
-    np.testing.assert_allclose(m.position, last+[.025, 0., 0.])
+    # The 2.5 cm raw correction at zero velocity is rate-limited.
+    np.testing.assert_allclose(m.position, last+[.0025, 0., 0.])
+    np.testing.assert_array_equal(m.velocity, np.zeros(3))
     np.testing.assert_allclose(m.cameras(s)[-1].p_GC, m.position)
     frame(m, s, o, np.zeros(3))
     assert not m.active
@@ -208,3 +210,58 @@ def test_continuation_requires_new_admission_and_two_compatible_live_rows():
     assert o.prior_deadline_ns(.6, o.FIT_NS + 1) is None
     o.fit[0] = (0, 1., 2., 4.)
     assert o.prior_deadline_ns(.6, m.ns) is None
+
+
+def test_fallback_limits_correction_norm_without_limiting_physical_speed():
+    m, s, o = rig()
+    s.v_GI[:] = [.4, .1, 0.]
+    travel = s.v_GI * .05
+    s.p_GI += travel + np.array([.03, -.04, 0.])
+    raw = s.p_GI.copy()
+    frame(m, s, o, None)
+    np.testing.assert_allclose(m.position, travel + [.0015, -.002, 0.])
+    np.testing.assert_array_equal(s.p_GI, raw)
+    np.testing.assert_array_equal(m.velocity, s.v_GI)
+    # Even before the first scale, map cameras follow the published origin.
+    np.testing.assert_allclose(m.cameras(s)[-1].p_GC, m.position)
+    for _ in range(19):
+        s.p_GI += travel
+        frame(m, s, o, None)
+    np.testing.assert_allclose(m.position, s.p_GI, atol=1e-12)
+
+
+def test_pending_correction_survives_reacquisition_without_entering_twist():
+    m, s, o = rig()
+    frame(m, s, o, np.zeros(3), .6)
+    s.p_GI[0] += .025
+    frame(m, s, o, None)
+    for i in range(1, 11):
+        np.testing.assert_allclose(m.position, [.0025*i, 0., 0.], atol=1e-12)
+        np.testing.assert_array_equal(m.velocity, np.zeros(3))
+        frame(m, s, o, np.zeros(3), .6)
+    assert m.active
+    assert m.position[0] == pytest.approx(.025)
+
+
+def test_backlog_is_bounded_and_opposite_updates_cancel():
+    m, s, o = rig()
+    s.p_GI[1] += .05
+    frame(m, s, o, None)
+    s.p_GI[1] -= .05
+    frame(m, s, o, None)
+    np.testing.assert_allclose(m.position, np.zeros(3), atol=1e-12)
+    s.p_GI[0] += .3
+    frame(m, s, o, None)
+    assert np.linalg.norm(m._reference - m.position) == pytest.approx(.1)
+    for _ in range(45):
+        frame(m, s, o, None)
+    assert m.position[0] == pytest.approx(.1025)
+    assert s.p_GI[0] == pytest.approx(.3)
+
+
+def test_long_gap_does_not_extrapolate_endpoint_velocity():
+    m, s, o = rig()
+    s.v_GI[0] = 1.
+    m.update(1_000_000_000, s, None)
+    np.testing.assert_array_equal(m.position, np.zeros(3))
+    np.testing.assert_array_equal(m.velocity, s.v_GI)

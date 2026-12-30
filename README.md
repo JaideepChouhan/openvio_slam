@@ -23,7 +23,7 @@ our test platform. You can run the software checks without the robot.
 |---|---|
 | Camera and IMU | [December 29 run](docs/benchmarks/indoor15/dec-29.md) recorded **61,366 IMU samples over 616 s** at 99.615 Hz with no VIO reset. |
 | Compute | The seven components averaged **1.42–1.43 laptop cores** across two [live windows](docs/benchmarks/indoor15/dec-30.md). [Pi 5 measurements](docs/benchmarks/raspberry-pi/budget.md) are pending. |
-| Pose | On the [December 30 live run](docs/benchmarks/indoor15/dec-30.md), attitude RMS was **4.37°**. The [turn fix](docs/experiments/11-turns/scale.md) reduced position RMS from **7.43 to 4.45 cm in replay**. Both still miss the 2° and 3 cm targets. |
+| Pose | The [December 30 live run](docs/benchmarks/indoor15/dec-30.md) measured 7.43 cm position RMS. [Scale and fallback fixes](docs/experiments/11-turns/reacquisition.md) brought it to **3.97 cm in replay**. Attitude RMS remained **4.37°**. Both miss the 3 cm and 2° targets. |
 | Mapping | The current pipeline publishes a local sparse point cloud. Persistent mapping, loop closure and autonomous navigation remain integration milestones. |
 
 ## Try it without hardware

@@ -41,9 +41,11 @@ def test_audit_separates_filter_motion_and_resets_between_segments():
     assert [r['segment'] for r in rows] == ['1', '1', '2', '2']
     for r in rows[::2]:
         assert float(r['time_s']) == 0
+        assert r['continuing'] == '0'
+        assert float(r['pending_m']) == pytest.approx(
+            abs(float(r['raw_x_m']) - float(r['output_x_m'])))
         assert float(r['propagation_x_m']) == pytest.approx(.005)
         assert float(r['raw_x_m']) == pytest.approx(.005 + float(r['zupt_x_m']))
-        assert r['raw_x_m'] == r['output_x_m']
     for r in rows[1::2]:
         assert float(r['time_s']) == pytest.approx(.1)
         assert float(r['propagation_x_m']) == float(r['zupt_x_m']) == 0.
