@@ -45,7 +45,10 @@ def main():
     budgets = []
     visual = observe(MSCKF._visual_update, 'visual', budgets)
     stop = observe(MSCKF.update_zero_velocity, 'zero_velocity', budgets)
-    with patch.object(MSCKF, '_visual_update', visual), patch.object(MSCKF, 'update_zero_velocity', stop):
+    renewal = observe(MSCKF.renew_gyro_bias, 'stationary_bias', budgets)
+    with (patch.object(MSCKF, '_visual_update', visual),
+          patch.object(MSCKF, 'update_zero_velocity', stop),
+          patch.object(MSCKF, 'renew_gyro_bias', renewal)):
         benchmark_vio.main()
     print(json.dumps({'corrections': [
         {key: dict(count=int(row[0]), delta_bias_dps=np.degrees(row[1:4]).tolist(),

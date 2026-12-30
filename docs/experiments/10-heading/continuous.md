@@ -101,3 +101,92 @@ python3 tools/calibrate_rig.py extract "$BAG" "$OUT/corners.npz" --square-mm 23
 python3 tools/benchmarking/metric_drift.py "$OUT/corners.npz" "$RIG" \
   "$OUT/live.npz" "$OUT/paired.npz" --bag "$BAG" --motion
 ```
+
+## 4. Test a long stationary reference
+
+**Rejected iteration.** Switching propagation to zero rate whenever ZUPT
+reported stationary, flow fell below 0.1 px and gyro residual stayed
+below 0.005 rad/s nearly eliminated hold drift. Attitude RMS worsened on
+three older clips, including 4.15° → 5.07° on December 28 sideways.
+Frame-to-frame quiet alone is insufficient.
+
+**Selected iteration.** [Indoor15](../../../config/indoor15.yaml) now
+enables [rest bias detection](../../../openvio_slam/constraints/rest_bias.py)
+with `constraints.rest_bias_s: 3.0`. Omit that key for the old model.
+
+1. Start at a confirmed stop with tracked features. Look for three seconds
+   of quiet motion. Check up to 32 tracked pixels against a fixed image
+   to catch turns that look slow between frames. Require at least 15
+   survivors and median displacement below 0.35 px.
+2. Screen the time-weighted mean gyro against the current bias. Require
+   squared residual norm above 25 times the sum of the largest bias
+   marginal variance and the stationary mean variance. This is a
+   conservative change detector, not a calibrated probability test.
+3. If triggered, collect a **fresh** window while using a zero-rate
+   rotation model in the filter and velocity observer. Count only whole
+   physical samples in this window. Require at least two thirds temporal
+   coverage, test the fixed view every half second and require a second
+   significant discrepancy. A single noisy window cannot replace the bias.
+4. Treat the shifted bias as a new independent prior. Replace its mean and
+   covariance block, clear stale cross terms and preserve the entire
+   non-bias marginal including clones. With density `σ`, walk `q` and
+   accumulated sample time `T`, use `σ²/T + q²T/3`, the same continuous
+   window approximation as initialization. Set the observer to this
+   new bias too. No past poses change.
+5. Once a shift has been confirmed, subsequent long stops can use the
+   stationary rotation model after confirming the fixed view again.
+   During that model the attitude transition is identity, its gyro-bias
+   derivative is zero and the small static noise floor remains. Normal
+   propagation resumes on evidence of motion. A gyro residual above
+   0.007 rad/s immediately releases the gate. Flow above 0.25 px,
+   lost evidence, anchor drift and time gaps also invalidate the hold.
+
+The model assumes the scene is fixed. Very slow motion below both gates
+can still be suppressed until a later check. No absolute yaw observation
+has been added. An independent rotating reference would help evaluate
+these thresholds, especially with vibration or moving objects.
+
+## 5. Matched replay on the continuous recording
+
+| Measurement | Recorded model | New model |
+|---|---:|---:|
+| First 60 s world-Z change | −3.613° | −0.361° |
+| Last 60 s world-Z change | +0.161° | −0.001° |
+| Position RMS | 8.33 cm | 2.85 cm |
+| Final position error | 11.40 cm | 2.99 cm |
+| Attitude RMS | 11.13° | 7.31° |
+| Replay CPU / input time | 16.52% of one core | 16.67% |
+| Image handler p95 | 18.27 ms | 18.91 ms |
+
+The filter renewed the gyro prior once, about 6.3 s after the first
+published pose. The pose scores use 4,503 common board observations.
+The last minute was much steadier, but attitude still missed 2°.
+The raw MSCKF trajectory and the short-range metric output are different.
+For example, the revised internal filter position RMS was 22.35 cm.
+The table measures the metric output. The zero-rate model keeps the
+two angular propagation paths consistent during a hold. It does not
+make their position estimates interchangeable.
+
+The extra image is one 640×480 grayscale reference (300 KiB), plus up to
+32 two-dimensional points and fixed-size statistics. There is no new
+image queue or feature extraction pass. Timings are single laptop runs
+and varied with thermal throttling. Retain the 15 FPS ceiling. This is a
+development comparison on a recording that informed the fix.
+
+## 6. Earlier recordings
+
+Compared with the previous bias model, all 15 saved arrays per run
+were identical on the four December 28–29 board clips and the December
+29 room repeat. This includes the pose histories, covariance, decisions
+and sparse map traces. Their [earlier accuracy limitations](drift.md)
+remain. In the first room run a new bias estimate appeared 51.7 s after
+the first replay state. World-Z rotation over the final 15 s went from
+−0.834° to −0.007°. Both versions admitted 100 map points. The room
+has no external reference, so this measures stability only.
+
+The clean software checks passed 258 Python tests, the phone frame
+scheduler and the native firmware simulations. The offline
+[heading audit](../../../tools/benchmarking/heading_audit.py) reports
+stationary bias replacements separately from visual and velocity updates.
+To reproduce the earlier estimator on the continuous input, run the same
+commands from section 3 using revision [2675485](https://github.com/JaideepChouhan/openvio_slam/tree/2675485).

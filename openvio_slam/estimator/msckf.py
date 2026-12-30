@@ -156,7 +156,23 @@ class MSCKF:
         p[:3, 12:15] = hat(n) * (cross / g)
         p[12:15, :3] = p[:3, 12:15].T
 
-    def propagate(self, gyro: np.ndarray, accel: np.ndarray, dt: float):
+    def renew_gyro_bias(self, mean, variance):
+        """Replace a failed bias prior using independent stationary samples.
+
+        This is a change-point reset. Marginalize the old bias without
+        altering poses, velocity, other biases or the camera submatrix.
+        Ordinary Kalman updates retain their full cross-covariances.
+        """
+        if (np.shape(mean) != (3,) or not np.isfinite(mean).all() or
+                not np.isfinite(variance) or variance <= 0):
+            raise ValueError("Invalid stationary bias prior")
+        s = self.state
+        s.b_g = np.array(mean, dtype=float)
+        s.P[9:12, :] = 0.
+        s.P[:, 9:12] = 0.
+        s.P[9:12, 9:12] = self._eye3 * variance
+
+    def propagate(self, gyro: np.ndarray, accel: np.ndarray, dt: float, *, stopped=False):
         """
         Propagate state forward using one IMU measurement.
         Called at IMU rate (~200 Hz).
@@ -171,7 +187,10 @@ class MSCKF:
         a_hat = accel - s.b_a
 
         # Nominal state propagation
-        increment = exp_map(omega * dt)
+        # A visually confirmed zero-rate interval does not integrate the
+        # samples reserved for calibration. Its attitude transition is
+        # independent of gyro bias. Keep a small residual uncertainty.
+        increment = self._eye3 if stopped else exp_map(omega * dt)
         R_new = R @ increment
         # Timeline steps carry the right endpoint, even at split camera times.
         force_rotation = R_new if self.force_at_endpoint else R
@@ -187,7 +206,7 @@ class MSCKF:
         # transported attitude error and gyro bias through the increment.
         phi = self._transition
         phi[:3, :3] = increment.T
-        phi[:3, 9:12] = -dt * right_jacobian(omega * dt)
+        phi[:3, 9:12] = 0. if stopped else -dt * right_jacobian(omega * dt)
         dv_dtheta = -dt * (force_rotation @ hat(a_hat))
         if self.force_at_endpoint:
             phi[6:9, :3] = dv_dtheta @ phi[:3, :3]
@@ -203,6 +222,8 @@ class MSCKF:
         # Integrate white acceleration noise into both position and velocity.
         # Gyro and bias driving noise retain first-order discretization.
         noise = self._noise_rate * dt
+        if stopped:
+            noise[:3, :3] = self.static_gyro_noise**2 * dt * self._eye3
         noise[3:6, 3:6] = (self.sigma_a**2 * dt**3 / 3) * self._eye3
         noise[3:6, 6:9] = noise[6:9, 3:6] = (.5 * self.sigma_a**2 * dt**2) * self._eye3
         self._propagate_covariance(phi, noise)

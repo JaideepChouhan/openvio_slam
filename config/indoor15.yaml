@@ -53,6 +53,8 @@ constraints:
   planar_pitch_noise: 0.01
   planar_roll_noise: 0.01
   planar_vz_noise: 0.05
+  # Require two independent still windows to replace an inconsistent gyro prior.
+  rest_bias_s: 3.0
   zupt_dwell_s: 0.2
   zupt_gyro_var_threshold: 0.1
   zupt_max_rate: 0.5

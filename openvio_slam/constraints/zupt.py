@@ -4,6 +4,8 @@ from math import hypot, isfinite
 
 import numpy as np
 
+from .rest_bias import RestBias
+
 
 class ZUPTDetector:
     """Keep the physical IMU history separate from camera evidence.
@@ -29,6 +31,8 @@ class ZUPTDetector:
         if (any(type(x) not in (float, int) or not isfinite(x) or x <= 0 for x in values)
                 or self.max_rate <= self.quiet_rate):
             raise ValueError("Invalid zero-velocity thresholds")
+        window = config.get('rest_bias_s')
+        self.rest_bias = RestBias(window) if window is not None else None
         self.window_size = 20
         self._history = deque()
         self._sum_rate = self._sum_square = self._sum_force = 0.

@@ -255,6 +255,7 @@ class OpenVIOSLAMNode(Node):
             },
             'constraints': {
                 'gravity': im.get('gravity', 9.81),
+                'rest_bias_s': co.get('rest_bias_s'),
                 'zupt_quiet_rate': co.get('zupt_quiet_rate', .05),
                 'zupt_steady_band': co.get('zupt_steady_band', .005),
                 'zupt_max_rate': co.get('zupt_max_rate', .5),
@@ -448,6 +449,8 @@ class OpenVIOSLAMNode(Node):
                 f"Reseeding tracks, origin preserved. Recoveries={self._camera_recoveries}")
         if sum(step[2] for step in steps) > .2:
             self._visual_flow_valid = False
+            if self._zupt.rest_bias is not None:
+                self._zupt.rest_bias.reset()
         for step in steps:
             self._integrate_sample(*step)
         return True
@@ -461,12 +464,16 @@ class OpenVIOSLAMNode(Node):
             self._initializer.add_imu_measurement(gyro, accel, physical_dt)
             return
 
+        rest = self._zupt.rest_bias
+        stopped = rest is not None and rest.sample(gyro, dt, physical_dt, self._msckf.state.b_g)
         if self._velocity_observer is not None:
-            self._velocity_observer.integrate(gyro, accel, dt)
+            observer = self._velocity_observer
+            # Both propagation paths must see the same zero angular rate.
+            observer.integrate(observer.bias if stopped else gyro, accel, dt)
 
         # IMU propagation – short locked section
         with self._lock:
-            self._msckf.propagate(gyro, accel, dt)
+            self._msckf.propagate(gyro, accel, dt, stopped=stopped)
 
             # A split integration step supplies no new stationary evidence.
             if not physical_dt:
@@ -586,6 +593,15 @@ class OpenVIOSLAMNode(Node):
                 self._triangulate_and_store(marginalized, cam_window)
 
         # ─ 4. Publish odometry ──────────────────────────────────────────
+        rest = self._zupt.rest_bias
+        if rest is not None:
+            flow = self._last_visual_flow_px if self._visual_flow_valid else None
+            renewed = rest.frame(stamp.sec*10**9 + stamp.nanosec, gray, pts_curr, valid,
+                                 flow, self._klt, self._msckf, self._zupt.is_stationary())
+            if renewed:
+                if self._velocity_observer is not None:
+                    self._velocity_observer.bias = self._msckf.state.b_g.copy()
+                self.get_logger().info(f"Stationary gyro bias renewed (count={rest.renewals})")
         self._publish_odometry(stamp)
         self._prev_img = gray.copy()
         self._frame_times.append(time.time() - t0)
