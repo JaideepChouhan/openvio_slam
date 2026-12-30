@@ -22,6 +22,7 @@ from the repository root unless a report says otherwise.
 | 08 | Can the system measure distance? | [Metric motion](experiments/08-scale/motion.md) · [Natural scenes](experiments/08-scale/natural-scenes.md) |
 | 09 | What changes when frames drop? | [Selection and queues](experiments/09-frames/selection.md) |
 | 10 | Why does heading drift after stopping? | [Gyro bias and replay results](experiments/10-heading/drift.md) · [Continuous 15 FPS run](experiments/10-heading/continuous.md) · [Live validation](benchmarks/indoor15/dec-30.md) |
+| 11 | Why did metric tracking drop during a turn? | [Scale evidence and fallback](experiments/11-turns/scale.md) |
 
 ## Compare runs
 
