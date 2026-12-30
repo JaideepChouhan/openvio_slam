@@ -255,3 +255,65 @@ def test_motion_coverage_intersects_independent_moving_time_only():
     result = motion_support(t, windows, t[sparse], position[sparse])
     assert result['reference_motion_s'] == 0
     assert result['motion_coverage'] is None
+
+
+def scale_change(obs, second, cosine, magnitude=.6):
+    """Construct a three-block change with unit flow along X."""
+    from openvio_slam.estimator.visual_velocity import _Block
+
+    zero = np.zeros(3)
+    force = magnitude * np.array([cosine, np.sqrt(1 - cosine**2), 0.])
+    block = _Block(1., np.array([1., 0., 0.]), zero, force, force)
+    obs.blocks.clear()
+    obs.blocks.extend([_Block(1., zero, zero, zero, zero)] * 2 + [block])
+    return obs._estimate((second - 1) * 10**9, second * 10**9, block)
+
+
+def test_borderline_change_keeps_scale_without_voting_or_forgiving_conflicts():
+    obs = VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3))
+    assert scale_change(obs, 1, 1.) is None
+    assert scale_change(obs, 2, 1.).depth_m == pytest.approx(.6)
+    accepted = list(obs.fit)
+    assert scale_change(obs, 3, -.3) is not None
+    assert scale_change(obs, 4, .7498).depth_m == pytest.approx(.6)
+    assert list(obs.fit) == accepted and obs.conflicts == 1
+    # A second contradiction must still disable output, and a third clears it.
+    assert scale_change(obs, 5, -.3) is None
+    assert scale_change(obs, 6, -1.) is None
+    assert not obs.fit
+
+
+@pytest.mark.parametrize('cosine,magnitude', [(.7, .2), (.7, 1.2), (.49, .6)])
+def test_incompatible_magnitude_or_direction_still_invalidates_scale(cosine, magnitude):
+    obs = VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3))
+    for k in (1, 2):
+        scale_change(obs, k, 1.)
+    assert scale_change(obs, 3, cosine, magnitude) is not None
+    assert scale_change(obs, 4, cosine, magnitude) is None
+    assert obs.conflicts == 2
+
+
+def test_ambiguous_changes_cannot_bootstrap_or_extend_a_fit():
+    obs = VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3))
+    for k in (1, 2, 3):
+        assert scale_change(obs, k, .74) is None
+    assert not obs.fit
+    for k in (4, 5):
+        scale_change(obs, k, 1.)
+    for k in range(6, 20):
+        assert scale_change(obs, k, .74).depth_m == pytest.approx(.6)
+    assert scale_change(obs, 20, .74) is None
+    assert scale_change(obs, 21, .74) is None
+    assert not obs.fit
+
+
+def test_untracked_pair_revokes_previous_scale_for_conflict_test():
+    obs = VisualVelocity(np.eye(3), np.zeros(3), np.zeros(3))
+    for k in (1, 2):
+        scale_change(obs, k, 1.)
+    obs.last_ns = obs.start_ns = 2_000_000_000
+    obs.elapsed = .06
+    obs.observe(2_060_000_000, POINTS[:3], POINTS[:3])
+    assert obs.step is None and len(obs.fit) == 2
+    scale_change(obs, 3, .74)
+    assert obs.conflicts == 1

@@ -80,6 +80,7 @@ class VisualVelocity:
         self.R = np.eye(3)
         self.last_R = self.R
         self.has_scale = False
+        self._validated_scale = None
         self.step = self.lever_step = None
         self.last_ns = None
         self.relative_depth = 1.
@@ -126,6 +127,7 @@ class VisualVelocity:
             d = translation(previous, current, (old @ self.ic).T @ self.R @ self.ic,
                             min_tracks=20 if ns-last > self.PAIR_NS else 10)
         if d is None:
+            self._validated_scale = None
             if not covered or ns-last > self.PAIR_NS:
                 self.fit.clear()
                 self.conflicts = 0
@@ -141,6 +143,7 @@ class VisualVelocity:
         self.relative_depth *= 1.-d[2]
         # Avoid integrating expansion errors indefinitely across scene changes.
         if not .2 <= self.relative_depth <= 5.:
+            self._validated_scale = None
             self.conflicts = 0
             self.relative_depth = 1.
             self.blocks.clear()
@@ -162,6 +165,17 @@ class VisualVelocity:
             self.has_scale = True
         return sample
 
+    def _compatible(self, ns, xx, xy, yy):
+        """Can an inconclusive change coexist with the last accepted scale?"""
+        scale = self._validated_scale
+        if (scale is None or len(self.fit) < 2 or self.conflicts >= 2
+                or ns - self.fit[0][0] > self.FIT_NS):
+            return False
+        # At the previous scale, require ||scale*x - y|| to be smaller
+        # than BOTH signal norms. A large magnitude mismatch or an opposing
+        # direction still counts as a conflict. No new evidence is added.
+        return 2 * scale * xy > max(scale * scale * xx, yy)
+
     def _estimate(self, start, ns, block):
         def change(a, b):
             # Mean camera velocity difference, up to a constant acceleration.
@@ -180,10 +194,11 @@ class VisualVelocity:
                 if xy > .75*np.sqrt(xx*yy):
                     self.fit.append((ns, xx, xy, yy))
                     self.conflicts = 0
-                else:
+                elif not self._compatible(ns, xx, xy, yy):
                     self.conflicts += 1
                     if self.conflicts >= 3:
                         self.fit.clear()
+        self._validated_scale = None
         while self.fit and ns-self.fit[0][0] > self.FIT_NS:
             self.fit.popleft()
         if len(self.fit) < 2 or self.conflicts >= 2:
@@ -198,4 +213,5 @@ class VisualVelocity:
         coherence = xy/np.sqrt(xx*yy)
         if coherence < (.93 if len(self.fit) == 2 else .8):
             return None
+        self._validated_scale = depth
         return Sample(start, ns, self.R.T @ (depth*block.flow-block.lever), current_depth, coherence)

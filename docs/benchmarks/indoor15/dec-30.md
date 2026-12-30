@@ -7,6 +7,10 @@ During the final stationary minute the published heading changed by less
 than 0.001°. The robot had already accumulated about 5.4° of heading
 error. A steady ending can hide a wrong direction.
 
+The [follow-up replay](../../experiments/11-turns/scale.md) traces the
+99-frame dropout and tests the scale fix. The live results below remain
+the baseline.
+
 ## Same frames, two estimators
 
 We recorded from startup through a long hold, two right turns and returns,
