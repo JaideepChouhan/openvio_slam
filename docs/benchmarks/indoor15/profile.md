@@ -12,6 +12,9 @@ The [measured room test](room-stops.md) reached 14.07 Hz with a pose for
 every in-span image. Metric tracking expired after one forward move.
 The [view recovery replay](recovery.md) reduced the final return error from
 44.23 to 1.06 cm on the same recording. The sparse map remained empty.
+The [camera pose and triangulation replay](triangulation.md) recovered
+56 display points with unchanged odometry. Forward board depth still
+misses the target, and room landmark depths remain unverified.
 
 The current opt-in configuration also tests a [visual attitude reference](../../experiments/10-heading/orientation.md).
 It assumes a nearly frontal scene that the camera revisits. The

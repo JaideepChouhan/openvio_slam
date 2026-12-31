@@ -33,6 +33,8 @@ the [December 30 heading validation](benchmarks/indoor15/dec-30.md)
 and the [December 31 measured room test](benchmarks/indoor15/room-stops.md).
 The [scale recovery replay](benchmarks/indoor15/recovery.md) explains how
 the output recovers after long pauses and where visual tracks fail.
+The [triangulation replay](benchmarks/indoor15/triangulation.md) traces the
+first 56 room points and the loss of some accurate forward depth samples.
 The [Pi compute budget](benchmarks/raspberry-pi/budget.md) describes
 the deployment target and the limits of laptop measurements.
 
