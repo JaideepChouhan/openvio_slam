@@ -62,12 +62,12 @@ def test_recovery_requires_motion_and_fresh_pairs_and_does_not_modify_filter():
     motion = MetricMotion(state, obs, SimpleNamespace(min_depth_m=.35, max_depth_m=1.5),
                           0, attitude_anchor=anchor, position_anchor=True, view_recovery=True)
 
-    def check(depth=None, match=True, missing=False):
+    def check(depth=None, match=True, missing=False, step=0.):
         ns = motion.ns+300_000_000
         state.augment_with_camera(ns, obs.ic, obs.arm)
         anchor.check_ns = ns
         anchor.fraction = lambda _: (np.array([.1, 0., 0.]), .9) if match else None
-        obs.step = None if missing else np.zeros(3)
+        obs.step = None if missing else np.array([step, 0., 0.])
         obs.lever_step = np.zeros(3)
         obs.fit.clear()
         if depth:
@@ -81,6 +81,7 @@ def test_recovery_requires_motion_and_fresh_pairs_and_does_not_modify_filter():
     assert motion._reference_depth == pytest.approx(1.)
     check()
     assert not motion.active and not motion.recovered
+    assert motion.cameras(state) == []
     state.p_GI[0] = .04
     for _ in range(4):
         check()
@@ -88,8 +89,15 @@ def test_recovery_requires_motion_and_fresh_pairs_and_does_not_modify_filter():
     assert motion.position[0] > .04
     np.testing.assert_array_equal(motion.velocity, np.zeros(3))
     np.testing.assert_array_equal(state.p_GI, [.04, 0., 0.])
+    check(step=.01)
+    views = motion.cameras(state)
+    assert len(views) >= 2 and all(v.frame_id > 1_200_000_000 for v in views)
+    np.testing.assert_allclose(views[-1].p_GC, motion.position)
+    np.testing.assert_allclose(views[-1].p_GC-views[-2].p_GC, [.009, 0., 0.])
+    np.testing.assert_array_equal(state.camera_window[-1].p_GC, state.camera_window[-2].p_GC)
     check(match=False)
     assert not motion.recovered
+    assert not motion.window and motion.cameras(state) == []
     check()
     assert not motion.recovered
     check()

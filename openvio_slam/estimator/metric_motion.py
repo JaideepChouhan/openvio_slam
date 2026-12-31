@@ -9,7 +9,7 @@ from ..utils.quaternion import rot_to_quat
 
 
 @dataclass
-class _View:
+class MapView:
     frame_id: int
     R_GC: np.ndarray
     p_GC: np.ndarray
@@ -213,7 +213,7 @@ class MetricMotion:
         R = state.R_GI
         dt = (ns-self.ns)*1.e-9
         self.ns = ns
-        was_active = self.active
+        was_active, was_recovered = self.active, self.recovered
         self._update_scale(ns, sample)
         if o.step is not None:
             step = self.origin_R @ o.step
@@ -286,22 +286,34 @@ class MetricMotion:
                 (not self.active and ns-self.start_ns >= o.FIT_NS) or
                 self.displacement @ self.displacement > 1.):
             self._anchor(R, ns)
-        if was_active != self.active:
+        if was_active != self.active or was_recovered != self.recovered:
             self.window.clear()
-        if self.active:
+        if self.active or self.recovered:
             # Local gyro poses and unscaled centers, bounded by clone count.
             center = self.window[-1].p_GC + o.step if self.window else np.zeros(3)
-            self.window.append(_View(state.camera_window[-1].frame_id, o.R @ o.ic, center))
+            self.window.append(MapView(state.camera_window[-1].frame_id, o.R @ o.ic, center))
+
+    @property
+    def reference_match(self):
+        """Current supported displacement in units of the fixed view's depth."""
+        if (self._last_supported == self.ns and self._local is not None
+                and (self.active or self.recovered)):
+            return self._view_center, self._last_view[1], self._reference_depth
 
     def cameras(self, state):
         """Anchor all views to the current camera using one consistent scale."""
-        if not self.active:
+        if not (self.active or self.recovered):
+            if self.view_recovery:
+                # A rigid alignment cannot repair incorrect relative clone
+                # translations. Wait for metric support before adding points.
+                return []
             align = self.rotation @ state.R_GI.T
-            return [_View(c.frame_id, align @ c.R_GC, self.position + align @ (c.p_GC-self.raw))
+            return [MapView(c.frame_id, align @ c.R_GC, self.position + align @ (c.p_GC-self.raw))
                     for c in state.camera_window]
         R = self.rotation
         align = R @ self.observer.R.T
         center = self.position + R @ self.observer.arm
         last = self.window[-1].p_GC
-        return [_View(c.frame_id, align @ c.R_GC, center + self.scale*(align @ (c.p_GC-last)))
+        scale = self.scale if self.active else self._local[0]
+        return [MapView(c.frame_id, align @ c.R_GC, center + scale*(align @ (c.p_GC-last)))
                 for c in self.window]

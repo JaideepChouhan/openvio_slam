@@ -70,6 +70,7 @@ class AttitudeAnchor:
         back, reverse, _ = cv2.calcOpticalFlowPyrLK(image, self.reference, q, None, **options)
         keep = ((forward.ravel() == 1) & (error.ravel() < 18) & (reverse.ravel() == 1)
                 & (np.linalg.norm(back-p, axis=1) < 1))
+        self.match_ids = np.flatnonzero(keep)
         self.pair = p[keep], q[keep]
         self._misses = self._misses + 1 if len(self.pair[0]) < self.MIN_POINTS else 0
         return self._rotation(*self.pair)

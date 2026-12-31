@@ -41,6 +41,7 @@ from openvio_slam.imu.accel import AccelCalibration
 from openvio_slam.estimator.visual_velocity import VisualVelocity
 from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
+from openvio_slam.map.reference_tracks import ReferenceTracks
 from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
@@ -230,6 +231,10 @@ class OpenVIOSLAMNode(Node):
         self._view_recovery = es.get('view_recovery', False)
         if type(self._view_recovery) is not bool or (self._view_recovery and not self._position_anchor):
             raise ValueError('view_recovery requires position_anchor')
+        if type(ma.get('reference_tracks', False)) is not bool:
+            raise ValueError('reference_tracks must be boolean')
+        # Historical replay profiles switch view recovery off for ablations.
+        self._reference_mapping = self._view_recovery and ma.get('reference_tracks', False)
         self._velocity_block_s = float(es.get('visual_velocity_block_s', .7))
         if not .25 <= self._velocity_block_s <= 2.:
             raise ValueError('Invalid visual_velocity_block_s')
@@ -602,6 +607,13 @@ class OpenVIOSLAMNode(Node):
             else:
                 self._triangulate_and_store(marginalized, cam_window)
 
+        if self._reference_mapping:
+            batch = self._reference_tracks.update(
+                self._frame_id, self._motion,
+                moving=not self._last_zupt_applied and not self._img_queue.busy())
+            if batch:
+                self._triangulate_and_store(*batch, emitted=self._reference_tracks.emitted)
+
         # ─ 4. Publish odometry ──────────────────────────────────────────
         rest = self._zupt.rest_bias
         if rest is not None:
@@ -716,13 +728,15 @@ class OpenVIOSLAMNode(Node):
                                             self._map_limits, now_ns, attitude_anchor=anchor,
                                             position_anchor=self._position_anchor,
                                             view_recovery=self._view_recovery)
+                if self._reference_mapping:
+                    self._reference_tracks = ReferenceTracks(self._map_limits)
         self._initialized = True
         self.get_logger().info(
             f"Static VIO initialized after {initial['gyro_average_s']:.3f}s. "
             "Yaw is relative. Monocular motion scale is unobserved.")
 
     # ── Triangulation ───────────────────────────────────────────────────────
-    def _triangulate_and_store(self, marginalized_features: list, cam_window: list):
+    def _triangulate_and_store(self, marginalized_features: list, cam_window: list, *, emitted=None):
         """Triangulate new map points. Uses a pre-built camera dictionary for speed."""
         candidates = 0
         reject_no_obs   = 0
@@ -784,6 +798,8 @@ class OpenVIOSLAMNode(Node):
                 if limits.accepts(p3d, poses, obs_norm, self._camera_model):
                     new_pts.append(p3d.astype(np.float32))
                     accepted += 1
+                    if emitted is not None:
+                        emitted.add(feat.id)
                     if self._map_trace is not None:
                         self._map_trace(first_id, p3d, poses, obs_norm[0])
                 else:

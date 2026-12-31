@@ -6,8 +6,8 @@ published frames also show elapsed time from IMU advance through publication.
 Camera transport, JPEG decoding and other ROS nodes are excluded.
 MetricMotion.update includes the nested attitude and position anchor stages.
 Do not sum their times into the total a second time.
-Add --parallax-audit to repeat triangulation at 1 and 0.5 degrees on
-the same inputs. These extra computations invalidate service timings.
+Add --parallax-audit to inspect the widest ray pairs and repeat triangulation
+at 1 and 0.5 degrees. These extra computations invalidate service timings.
 """
 from collections import defaultdict
 from functools import wraps
@@ -23,10 +23,31 @@ from tools import benchmark_vio
 from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.estimator.msckf import MSCKF
+from openvio_slam.map.reference_tracks import ReferenceTracks
 from openvio_slam.map.triangulator import Triangulator
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
 import numpy as np
+
+
+def ray_pairs(rotations, centers, observations):
+    """Angle, baseline and exact-ray upper bound on the nearer range.
+
+    For ranges a,b and angular separation t, the squared baseline equals
+    (a-b)^2 + 4ab sin²(t/2). Pixel errors can violate this ideal geometry.
+    This is a diagnostic only, never an estimator gate.
+    """
+    rays = np.ones((*observations.shape[:2], 3))
+    rays[..., :2] = observations
+    rays /= np.linalg.norm(rays, axis=-1, keepdims=True)
+    world = (rotations.swapaxes(1, 2) @ rays[..., None])[..., 0]
+    dots = world @ world.swapaxes(1, 2)
+    i, j = np.unravel_index(dots.reshape(len(dots), -1).argmin(1), dots.shape[1:])
+    angles = np.arccos(np.clip(dots[np.arange(len(dots)), i, j], -1., 1.))
+    baseline = np.linalg.norm(centers[i]-centers[j], axis=1)
+    bound = np.divide(baseline, 2*np.sin(.5*angles), out=np.full_like(angles, np.inf),
+                      where=angles > 0)
+    return np.degrees(angles), baseline, bound
 
 
 def main():
@@ -37,6 +58,7 @@ def main():
     fields = ('visible', 'parallax', 'finite', 'positive_depth', 'in_front', 'reprojection')
     tracks = dict.fromkeys((*fields, 'tested', 'accepted'), 0)
     trials = {}
+    pairs = []
     if '--parallax-audit' in sys.argv:
         sys.argv.remove('--parallax-audit')
         trials = {angle: dict.fromkeys(fields, 0) for angle in (1., .5)}
@@ -45,6 +67,8 @@ def main():
 
     def audited(rotations, centers, observations, *args, **kwargs):
         result = triangulate(rotations, centers, observations, *args, **kwargs, audit=tracks)
+        if trials and len(observations):
+            pairs.append(np.column_stack(ray_pairs(rotations, centers, observations)))
         for angle, stats in trials.items():
             triangulate(rotations, centers, observations, min_parallax_deg=angle, audit=stats)
         return result
@@ -91,6 +115,9 @@ def main():
                     del slowest[5:]
                     frame.clear()
             if method == '_triangulate_and_store':
+                if 'emitted' in kwargs:
+                    points['reference_candidates'] = points.get('reference_candidates', 0) + len(args[0])
+                    points['reference_emitted'] = len(kwargs['emitted'])
                 points['retained'] = self._map_pts_count
                 points['capacity'] = self._MAX_MAP_PTS
                 points['candidates'] = points.get('candidates', 0) + len(args[0])
@@ -110,7 +137,15 @@ def main():
             instrument(owner, method)
     instrument(AttitudeAnchor, 'update', 'attitude_anchor')
     instrument(MetricMotion, '_align_camera', 'position_anchor')
+    instrument(ReferenceTracks, 'update', 'reference_tracks')
     benchmark_vio.main()
+    if pairs:
+        angles, baseline, bound = np.concatenate(pairs).T
+        selected = angles >= 2.
+        tracks['angle_deg_p50_p90_p99'] = np.percentile(angles, [50, 90, 99]).tolist()
+        if selected.any():
+            tracks['median_baseline_mm_at_2deg'] = float(np.median(baseline[selected])*1000)
+            tracks['exact_range_below_10cm_at_2deg'] = int((bound[selected] < .1).sum())
     service = {}
     if service_ms:
         service = dict(n=len(service_ms), p95_ms=np.percentile(service_ms, 95),

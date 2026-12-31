@@ -13,6 +13,7 @@ frontend:
   scale_factor: 1.2
   n_levels: 8
 map:
+  reference_tracks: true  # Display only, reuse the fixed thumbnail matches
   max_map_points: 8000
   admission:
     min_depth_m: 0.35
