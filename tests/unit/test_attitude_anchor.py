@@ -81,3 +81,38 @@ def test_apparent_pitch_does_not_override_gravity(monkeypatch):
     for k in range(1, 16):
         np.testing.assert_allclose(anchor.update(k*66_666_667, gray, np.eye(3)),
                                    np.eye(3), atol=1.e-12)
+
+
+def test_projective_translation_has_metric_units_and_correct_mount_direction():
+    from types import SimpleNamespace
+
+    anchor = AttitudeAnchor(K, IC)
+    limits = SimpleNamespace(min_depth_m=.35, max_depth_m=1.5)
+    initial = Rotation.from_euler('zyx', [37., -8., 6.], degrees=True).as_matrix()
+    anchor.reference_GC = initial @ IC
+    # A nonzero change of attitude and depth. Build the two image views
+    # directly by projecting 3D points without calling the reconstruction.
+    depth = .64
+    p = np.mgrid[45:280:30, 40:210:30].reshape(2, -1).T.astype(np.float32)
+    world = anchor.reference_GC @ (anchor.inverse @ np.c_[p, np.ones(len(p))].T * depth)
+    camera = anchor.reference_GC @ Rotation.from_rotvec([.025, -.039, .02]).as_matrix()
+    delta = anchor.reference_GC @ np.array([.03, -.01, .045])
+    projected = anchor.K @ camera.T @ (world - delta[:, None])
+    q = (projected[:2] / projected[2]).T.astype(np.float32)
+    assert anchor._rotation(p, q) is not None
+    normal = anchor.reference_GC[:, 2]
+    current_depth = (depth - normal @ delta) / (normal @ camera[:, 2])
+    r = camera @ IC.T
+    assert anchor.displacement(r, current_depth, limits) is None
+    anchor.consistent = True
+    recovered, d = anchor.displacement(r, current_depth, limits)
+    np.testing.assert_allclose(recovered, delta, atol=1.e-6)
+    assert abs(d-depth) < 1.e-6
+    for invalid in [.2, 1.49, 2., float('nan')]:
+        assert anchor.displacement(r, invalid, limits) is None
+    anchor._ray = np.array([.8, 0., 1.])
+    assert anchor.displacement(r, current_depth, limits) is None
+    # The previous match does not apply to the frame between checks.
+    anchor.check_ns = 0
+    anchor.update(60_000_000, GRAY, r)
+    assert not anchor.consistent

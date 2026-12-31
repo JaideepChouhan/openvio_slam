@@ -27,13 +27,19 @@ class MetricMotion:
     CORRECTION_MPS = .05
     MAX_PENDING_M = .10
 
-    def __init__(self, state, observer, limits, ns):
+    def __init__(self, state, observer, limits, ns, *, attitude_anchor=None, position_anchor=False):
+        if position_anchor and attitude_anchor is None:
+            raise ValueError('position_anchor requires attitude_anchor')
         self.observer = observer
         self.limits = limits
         self.window = deque(maxlen=state.max_window)
         self.origin_R = state.R_GI
         self.rotation = self.origin_R
-        self.attitude_anchor = None
+        self.attitude_anchor = attitude_anchor
+        self.position_anchor = position_anchor
+        self._view_center = self._previous_match = None
+        self._alignment = np.zeros(3)
+        self._target_scale = None
         self.ns = ns
         self.position = state.p_GI.copy()
         self.velocity = state.v_GI.copy()
@@ -105,7 +111,42 @@ class MetricMotion:
         if distance - limit > self.MAX_PENDING_M:
             self._reference = self.position + self.MAX_PENDING_M * direction
 
-    def update(self, ns, state, sample):
+    def _align_camera(self, ns):
+        """Move the local origin only on corroborated metric revisits."""
+        anchor = self.attitude_anchor
+        if not self.active or self.continuing:
+            self._previous_match = None
+            return
+        if anchor.check_ns != ns or self._view_center is None:
+            return
+        previous, self._previous_match = self._previous_match, None
+        match = anchor.displacement(self.rotation, self.scale*self.observer.relative_depth,
+                                    self.limits)
+        if match is None:
+            return
+        displacement, depth = match
+        camera = self._reference + self.rotation @ self.observer.arm
+        # Compare offsets in the original local frame, even while slewing.
+        offset = self._view_center + displacement - camera + self._alignment
+        if np.linalg.norm(offset) > self.MAX_PENDING_M:
+            return
+        self._previous_match = ns, offset, depth
+        if previous is None:
+            return
+        stamp, prior, prior_depth = previous
+        if (ns-stamp > 500_000_000 or abs(depth-prior_depth) > .2*prior_depth
+                or np.linalg.norm(offset-prior) > .03):
+            return
+        change = .5 * (.5*(prior + offset) - self._alignment)
+        # Spend at most half a check period's correction budget. Shift
+        # both targets together so the next local step cannot undo it.
+        limit = .5 * self.CORRECTION_MPS * anchor.PERIOD_NS * 1.e-9
+        change *= min(1., limit/max(np.linalg.norm(change), 1.e-12))
+        self._alignment += change
+        self._reference += change
+        self.center += change
+
+    def update(self, ns, state, sample, gray=None):
         o = self.observer
         R = state.R_GI
         dt = (ns-self.ns)*1.e-9
@@ -127,13 +168,25 @@ class MetricMotion:
             angle = cv2.Rodrigues(R.T @ self.origin_R @ o.R)[0]
             weight = min(1./3., np.deg2rad(2.)/max(np.linalg.norm(angle), 1.e-12))
             R = R @ cv2.Rodrigues(weight*angle)[0]
+        step_rotation = R
         self.rotation = R
+        if self.attitude_anchor is not None:
+            self.rotation = self.attitude_anchor.update(ns, gray, state.R_GI)
+        if self.position_anchor:
+            # Use the same attitude for both directions of the lever-arm
+            # transform. Keep alignment changes out of the physical twist.
+            R = self.rotation
         if self.active:
-            target = self.center + self.scale * (
+            # Expiring old fit rows can change the scale without a new
+            # measurement. Do not retroactively rescale the whole path.
+            if (not self.position_anchor or not was_active or
+                    (sample is not None and o.fit[-1][0] == ns)):
+                self._target_scale = self.scale
+            target = self.center + self._target_scale * (
                 self.displacement + self._axis_error(R) - self.axis_error) - R @ o.arm
             # Bound the speed of scale/attitude corrections. Never snap to
             # the first fit or treat alignment corrections as physical twist.
-            delta = (R @ o.R.T) @ (self.scale*o.step - o.lever_step)
+            delta = (step_rotation @ o.R.T) @ (self.scale*o.step - o.lever_step)
             correction = target - self._reference - delta
             gain = min(1., dt/.5, self.CORRECTION_MPS*dt/max(np.linalg.norm(correction), 1.e-12))
             self._reference += delta + gain*correction
@@ -144,7 +197,12 @@ class MetricMotion:
             # across a gap longer than the observer can track.
             delta = state.v_GI * dt if dt <= o.MAX_PAIR_NS * 1.e-9 else np.zeros(3)
             self.velocity = state.v_GI.copy()
+        if self.position_anchor:
+            self._align_camera(ns)
         self._advance_output(delta, min(dt, o.MAX_PAIR_NS * 1.e-9))
+        if (self.position_anchor and self._view_center is None and
+                self.attitude_anchor.reference is not None):
+            self._view_center = self.position + R @ o.arm
         self.raw = state.p_GI.copy()
         if (o.step is None or (was_active and not self.active) or o.conflicts >= 2 or
                 (not self.active and ns-self.start_ns >= o.FIT_NS) or

@@ -36,6 +36,7 @@ estimator:
   visual_velocity_block_s: 0.7
   metric_motion: true
   attitude_anchor: true  # One near-frontal reference for relative output attitude
+  position_anchor: true  # Use the same view only with corroborated metric depth
   window_size: 12
 imu:
   accel_bias_walk: 0.001

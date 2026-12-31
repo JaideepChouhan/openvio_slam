@@ -224,6 +224,9 @@ class OpenVIOSLAMNode(Node):
         self._anchor_enabled = es.get('attitude_anchor', False)
         if type(self._anchor_enabled) is not bool or (self._anchor_enabled and not self._metric_motion):
             raise ValueError('attitude_anchor requires metric_motion')
+        self._position_anchor = es.get('position_anchor', False)
+        if type(self._position_anchor) is not bool or (self._position_anchor and not self._anchor_enabled):
+            raise ValueError('position_anchor requires attitude_anchor')
         self._velocity_block_s = float(es.get('visual_velocity_block_s', .7))
         if not .25 <= self._velocity_block_s <= 2.:
             raise ValueError('Invalid visual_velocity_block_s')
@@ -575,10 +578,7 @@ class OpenVIOSLAMNode(Node):
             # Copy camera window for thread‑safe triangulation
             if self._motion is not None:
                 ns = stamp.sec*10**9 + stamp.nanosec
-                self._motion.update(ns, self._msckf.state, self._visual_sample)
-                if self._motion.attitude_anchor is not None:
-                    self._motion.rotation = self._motion.attitude_anchor.update(
-                        ns, gray, self._msckf.state.R_GI)
+                self._motion.update(ns, self._msckf.state, self._visual_sample, gray)
                 cam_window = self._motion.cameras(self._msckf.state) if marginalized else []
             else:
                 cam_window = list(self._msckf.state.camera_window)
@@ -707,11 +707,11 @@ class OpenVIOSLAMNode(Node):
                 block_s=self._velocity_block_s, calibration=self._velocity_calibration,
                 startup_s=self._startup_s)
             if self._metric_motion:
+                anchor = (AttitudeAnchor(self._camera_model.K, self._msckf.R_IC)
+                          if self._anchor_enabled else None)
                 self._motion = MetricMotion(self._msckf.state, self._velocity_observer,
-                                            self._map_limits, now_ns)
-                if self._anchor_enabled:
-                    self._motion.attitude_anchor = AttitudeAnchor(
-                        self._camera_model.K, self._msckf.R_IC)
+                                            self._map_limits, now_ns, attitude_anchor=anchor,
+                                            position_anchor=self._position_anchor)
         self._initialized = True
         self.get_logger().info(
             f"Static VIO initialized after {initial['gyro_average_s']:.3f}s. "

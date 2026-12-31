@@ -67,12 +67,12 @@ def audit(stream, replay):
         for vector in totals.values():
             vector.fill(0.)
 
-    def frame(motion, ns, state, sample):
+    def frame(motion, ns, state, sample, gray=None):
         if motion._audit_start is None:
             motion._audit_start = ns
         before = motion.position.copy()
         raw = state.p_GI - motion.raw
-        update(motion, ns, state, sample)
+        update(motion, ns, state, sample, gray)
         o = motion.observer
         row = dict(segment=segment, ns=ns, time_s=(ns - motion._audit_start) * 1e-9,
                    step=int(o.step is not None), fit_size=len(o.fit),

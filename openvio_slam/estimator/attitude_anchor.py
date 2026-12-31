@@ -23,6 +23,8 @@ class AttitudeAnchor:
         self.previous = None
         self.offset = np.zeros(3)
         self.target = np.zeros(3)
+        self._ray = None
+        self.consistent = False
 
     def _rotation(self, p, q):
         """Fit reference -> current rotation in calibrated camera axes."""
@@ -51,6 +53,8 @@ class AttitudeAnchor:
         u, s, vt = np.linalg.svd(h[:, :2], full_matrices=False)
         if s[1] <= 0 or s[0] > 1.05*s[1]:
             return None
+        # Retain the third column in the same projective scale as R.
+        self._ray = h[:, 2] / (.5 * (s[0] + s[1]))
         a, b = (u @ vt).T
         return np.column_stack((a, b, np.cross(a, b)))
 
@@ -87,6 +91,7 @@ class AttitudeAnchor:
 
     def update(self, ns, gray, R_GI):
         """Preserve physical rotation and slew only the world-frame offset."""
+        self.consistent = False
         dt = 0. if self.last_ns is None else (ns-self.last_ns)*1.e-9
         self.last_ns = ns
         if dt > .5:
@@ -94,9 +99,11 @@ class AttitudeAnchor:
             self.target = self.offset.copy()
         if self.check_ns is None or ns-self.check_ns >= self.PERIOD_NS:
             self.check_ns = ns
+            self._ray = None
             error = self._observe(cv2.pyrDown(gray), R_GI)
             if (error is not None and self.previous is not None and
                     np.linalg.norm(error-self.previous) < np.deg2rad(2.)):
+                self.consistent = True
                 # Check agreement in all three axes before projecting.
                 correction = .5 * (error + self.previous)
                 axis = self.transverse
@@ -112,3 +119,24 @@ class AttitudeAnchor:
         limit = self.MAX_RATE * np.clip(dt, 0., .1)
         self.offset += delta * min(1., limit/max(np.linalg.norm(delta), 1.e-12))
         return cv2.Rodrigues(self.offset)[0] @ R_GI
+
+    def displacement(self, R_GI, depth, limits):
+        """Camera displacement in world axes from a fresh frontal plane match.
+
+        With reference normal n and current camera rotation C, H's calibrated
+        third column is C.T @ (n - displacement / reference_depth). The current
+        optical-axis depth intersects the same plane at n.T @ (p + depth*Cz).
+        """
+        if not self.consistent or self._ray is None or not limits.min_depth_m <= depth <= limits.max_depth_m:
+            return None
+        normal = self.reference_GC[:, 2]
+        camera = R_GI @ self.ic
+        fraction = normal - camera @ self._ray
+        cosine = normal @ camera[:, 2]
+        # A tilted or distant revisit is outside the local plane model.
+        if cosine < .9 or fraction @ fraction > .35**2:
+            return None
+        reference_depth = depth * cosine / (1. - normal @ fraction)
+        if not limits.min_depth_m <= reference_depth <= limits.max_depth_m:
+            return None
+        return reference_depth * fraction, reference_depth

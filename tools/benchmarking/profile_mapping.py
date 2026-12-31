@@ -4,6 +4,8 @@ Pass the same arguments as tools/benchmark_vio.py. Run from the checkout root.
 Stage times are calling-thread CPU per method invocation. The five slowest
 published frames also show elapsed time from IMU advance through publication.
 Camera transport, JPEG decoding and other ROS nodes are excluded.
+MetricMotion.update includes the nested attitude and position anchor stages.
+Do not sum their times into the total a second time.
 """
 from collections import defaultdict
 from functools import wraps
@@ -80,6 +82,7 @@ def main():
         for method in methods:
             instrument(owner, method)
     instrument(AttitudeAnchor, 'update', 'attitude_anchor')
+    instrument(MetricMotion, '_align_camera', 'position_anchor')
     benchmark_vio.main()
     service = {}
     if service_ms:

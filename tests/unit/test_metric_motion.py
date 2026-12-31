@@ -265,3 +265,71 @@ def test_long_gap_does_not_extrapolate_endpoint_velocity():
     m.update(1_000_000_000, s, None)
     np.testing.assert_array_equal(m.position, np.zeros(3))
     np.testing.assert_array_equal(m.velocity, s.v_GI)
+
+
+def test_corrected_attitude_used_for_both_camera_center_and_body_origin():
+    m, s, o = rig(arm=(.1, 0., .05))
+    corrected = Rotation.from_euler('z', 5., degrees=True).as_matrix()
+    m.position_anchor = True
+    m.attitude_anchor = SimpleNamespace(update=lambda *_: corrected, check_ns=None, reference=None)
+    for _ in range(90):
+        frame(m, s, o, np.zeros(3), .6)
+    np.testing.assert_allclose(m.position, o.arm-corrected @ o.arm, atol=1.e-6)
+    np.testing.assert_allclose(m.cameras(s)[-1].p_GC, o.arm, atol=1.e-6)
+    np.testing.assert_array_equal(m.velocity, np.zeros(3))
+    np.testing.assert_array_equal(s.p_GI, np.zeros(3))
+    np.testing.assert_array_equal(m.rotation, corrected)
+
+
+def test_expiry_alone_does_not_rescale_past_travel():
+    m, s, o = rig()
+    m.position_anchor = True
+    m.attitude_anchor = SimpleNamespace(update=lambda *args: args[-1], check_ns=None, reference=None)
+    frame(m, s, o, np.array([.1, 0., 0.]), .6)
+    np.testing.assert_allclose(m.position, [.06, 0., 0.])
+    # A fit recomputed only from surviving older rows.
+    s.augment_with_camera(2, o.ic, o.arm)
+    o.step = np.zeros(3)
+    m.update(100_000_000, s, SimpleNamespace(depth_m=.4))
+    assert m.scale == .4
+    np.testing.assert_allclose(m.position, [.06, 0., 0.])
+    frame(m, s, o, np.zeros(3), .4)
+    assert m.position[0] < .06
+    assert m._target_scale == .4
+
+
+def test_position_match_requires_fresh_consistent_metric_evidence_and_slews():
+    m, s, o = rig()
+    m.active = True
+    m.scale = .6
+    m._view_center = np.zeros(3)
+    anchor = SimpleNamespace(PERIOD_NS=300_000_000)
+    m.attitude_anchor = anchor
+
+    def observe(k, x, depth=.6):
+        anchor.check_ns = k*anchor.PERIOD_NS
+        anchor.displacement = lambda *_: (np.array([x, 0., 0.]), depth)
+        m._align_camera(anchor.check_ns)
+
+    observe(1, .04)
+    observe(2, -.04)  # inconsistent
+    observe(3, .2)    # outside the local bound
+    observe(4, .04)
+    observe(6, .04)   # gap
+    observe(7, .04, .9)
+    observe(8, .04)
+    np.testing.assert_array_equal(m._alignment, np.zeros(3))
+    observe(9, .04)
+    np.testing.assert_allclose(m._alignment, [.0075, 0., 0.])
+    np.testing.assert_allclose(m.center, m._reference)
+    m._advance_output(np.zeros(3), .05)
+    np.testing.assert_allclose(m.position, [.0025, 0., 0.])
+    m._prior_deadline = 10**10
+    observe(10, .04)
+    assert m._previous_match is None
+    np.testing.assert_allclose(m._alignment, [.0075, 0., 0.])
+    m._prior_deadline = None
+    observe(11, .04)
+    m.active = False
+    observe(12, .04)
+    assert m._previous_match is None

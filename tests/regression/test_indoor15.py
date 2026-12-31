@@ -83,6 +83,7 @@ def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
     assert node._pacer.period_ns == round(1e9/15)
     assert node._imu_phase is True
     assert node._anchor_enabled is True
+    assert node._position_anchor is True
     node.get_parameter.return_value.value += '.missing'
     with pytest.raises(FileNotFoundError):
         Node._load_config(node)
@@ -147,3 +148,15 @@ def test_sparse_map_skip_accounts_for_reprojection_tolerance():
     assert limits.has_baseline(window(.04), camera)
     loose = MapLimits(.35, 1.5, .5, 3., 4)
     assert loose.has_baseline(window(0.), camera)
+
+
+def test_position_reference_requires_attitude_reference(tmp_path):
+    pytest.importorskip('rclpy')
+    from openvio_slam.ros.vio_node import OpenVIOSLAMNode
+
+    path = tmp_path/'profile.yaml'
+    path.write_text('estimator:\n  position_anchor: true\n')
+    node = Mock()
+    node.get_parameter.return_value.value = str(path)
+    with pytest.raises(ValueError, match='position_anchor requires attitude_anchor'):
+        OpenVIOSLAMNode._load_config(node)
