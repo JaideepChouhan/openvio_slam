@@ -368,3 +368,104 @@ def test_static_rate_density_only_controls_the_initial_gyro_average():
 def test_invalid_stationary_density(bad):
     with pytest.raises(ValueError, match='static_gyro_noise'):
         make_filter(static_gyro_noise=bad)
+
+
+def test_grouped_tracks_preserve_gates_order_and_joint_update(monkeypatch):
+    from copy import deepcopy
+    from openvio_slam.utils.quaternion import quat_exp
+    f = make_filter(window_size=12)
+    for i in range(8):
+        f.state.p_GI = np.array([.08*i, .005*i*i, .01*i])
+        f.state.q_GI = quat_exp(np.array([.01*i, -.004*i, .02*i]))
+        f.augment_state(10+i)
+
+    def track(point, cameras):
+        obs = [(0, np.zeros(2))]  # older than the clone window
+        for cam in cameras:
+            v = cam.R_GC.T @ (point-cam.p_GC)
+            obs.append((cam.frame_id, v[:2]/v[2]))
+        obs[-1][1][0] += .0001
+        return SimpleNamespace(observations=obs)
+
+    cams = f.state.camera_window
+    tracks = [track(np.array([.01*i, -.12, 2.+i*.03]), cams if i % 4 else cams[2:])
+              for i in range(43)]
+    tracks[2] = track(np.array([.3, .1, -2.]), cams)  # behind the camera
+    tracks[7] = track(np.array([.3, .1, 200.]), cams)  # insufficient parallax
+    tracks[11] = track(np.array([.3, .1, 2.]), cams[:2])
+    tracks[13].observations[3][1][1] += .2  # poor reprojection
+    reference = [f._process_feature(x) for x in tracks]
+    assert [i for i, v in enumerate(reference) if v is None] == [2, 7, 11, 13]
+    original = f.triangulator.triangulate_tracks
+    calls = []
+
+    def record(rotations, centers, xy):
+        calls.append(len(xy))
+        return original(rotations, centers, xy)
+
+    monkeypatch.setattr(f.triangulator, 'triangulate_tracks', record)
+    together = f._process_features(tracks)
+    assert max(calls) == 16 and sum(calls) == len(tracks) - 1
+    for actual, expected in zip(together, reference):
+        if expected is None:
+            assert actual is None
+        else:
+            for a, b in zip(actual, expected):
+                np.testing.assert_allclose(a, b, atol=1e-10, rtol=1e-10)
+    def fail_batch(rotations, centers, xy):
+        if len(xy) > 1:
+            raise np.linalg.LinAlgError('failed batched factorization')
+        return original(rotations, centers, xy)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(f.triangulator, 'triangulate_tracks', fail_batch)
+        recovered = f._process_features(tracks)
+    assert [v is None for v in recovered] == [v is None for v in reference]
+
+    single = deepcopy(f)
+    monkeypatch.setattr(single, '_process_features', lambda _: reference)
+    single.update_with_features(tracks)
+    f.update_with_features(tracks)
+    assert f.fused_tracks == single.fused_tracks > 0
+    np.testing.assert_allclose(f.state.P, single.state.P, atol=1e-12)
+    np.testing.assert_allclose(f.state.p_GI, single.state.p_GI, atol=1e-12)
+
+
+def test_compiled_remap_preserves_pixels_and_reduces_storage():
+    cam = make_filter().camera
+    image = np.random.default_rng(59).integers(0, 256, (480, 640), dtype=np.uint8)
+    x, y = cv2.initUndistortRectifyMap(cam.K, cam.dist, None, cam.K,
+                                       (cam.width, cam.height), cv2.CV_32FC1)
+    expected = cv2.remap(image, x, y, cv2.INTER_LINEAR)
+    np.testing.assert_array_equal(cam.undistort_image(image), expected)
+    assert cam._map1.nbytes + cam._map2.nbytes == 6 * image.size
+
+
+def test_shared_imu_rotation_terms_match_independent_maps():
+    from openvio_slam.utils.so3 import exp_map, increment_and_jacobian, right_jacobian
+    for scale in (0., 1e-9, 1e-7, 1e-4, .01, .5, 3.14):
+        v = scale*np.array([.4, -.8, .9])
+        inc, jac = increment_and_jacobian(v)
+        np.testing.assert_allclose(inc, exp_map(v), rtol=0., atol=1e-15)
+        np.testing.assert_allclose(jac, right_jacobian(v), rtol=0., atol=1e-15)
+
+
+@pytest.mark.parametrize('count', [0, 1, 12])
+def test_joint_rotation_correction_matches_independent_hamilton_products(count):
+    from openvio_slam.utils.quaternion import quat_exp, quat_multiply, quat_normalize
+
+    f = make_filter(window_size=12)
+    rng = np.random.default_rng(93)
+    for frame in range(count):
+        f.state.q_GI = quat_exp(rng.normal(size=3))
+        f.augment_state(frame)
+    s = f.state
+    original = [s.q_GI] + [cam.q_GC for cam in s.camera_window]
+    delta = rng.normal(scale=.015, size=s.state_dim)
+    delta[:3] *= 1e-7  # small-angle IMU and ordinary clone increments
+    offsets = [0] + [15+6*i for i in range(count)]
+    expected = [quat_normalize(quat_multiply(q, quat_exp(delta[j:j+3])))
+                for q, j in zip(original, offsets)]
+    s.inject_correction(delta, s.P.copy())
+    actual = [s.q_GI] + [cam.q_GC for cam in s.camera_window]
+    np.testing.assert_allclose(actual, expected, rtol=0., atol=1e-15)

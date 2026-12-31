@@ -43,32 +43,40 @@ class Triangulator:
         """
         assert len(poses) == len(observations) >= 2
 
-        n = len(poses)
+        rotations = np.asarray([r for r, _ in poses]).transpose(0, 2, 1)
+        centers = np.asarray([c for _, c in poses])
+        _, world, _ = self.triangulate_tracks(
+            rotations, centers, np.asarray(observations)[None], min_parallax_deg, max_reproj_error)
+        return world[0] if len(world) else None
 
-        # The largest bearing angle corresponds to the smallest dot product.
-        rays = np.ones((n, 3))
-        rays[:, :2] = observations
-        rays /= np.linalg.norm(rays, axis=1, keepdims=True)
-        rotations = np.asarray([rotation for rotation, _ in poses])
-        bearings = (rotations @ rays[..., None])[..., 0]
-        min_cosine = np.min(bearings @ bearings.T)
-        if np.degrees(np.arccos(np.clip(min_cosine, -1., 1.))) < min_parallax_deg:
-            return None
+    @staticmethod
+    def triangulate_tracks(rotations, centers, observations,
+                           min_parallax_deg=2., max_reproj_error=.05):
+        """DLT for tracks sharing world-to-camera rotations.
 
-        A = dlt_matrix(poses, observations)
-        _, _, Vt = np.linalg.svd(A, full_matrices=False)
-        X_homog = Vt[-1]
-
-        if abs(X_homog[3]) < 1e-8:
-            return None
-
-        p3d = X_homog[:3] / X_homog[3]
-
-        centers = np.asarray([center for _, center in poses])
-        xyz = (rotations.transpose(0, 2, 1) @ (p3d - centers)[:, :, None])[:, :, 0]
-        if np.any(xyz[:, 2] < 0.1):
-            return None
-        residual = xyz[:, :2] / xyz[:, 2:] - observations
-        if np.any(np.sum(residual**2, axis=1) > max_reproj_error**2):
-            return None
-        return p3d
+        Observations are (tracks, views, 2) in normalized coordinates.
+        Return source indices, world points and per-view camera points.
+        Filter each track before SVD so static cohorts cost only a ray test.
+        """
+        count, views, _ = observations.shape
+        rays = np.ones((count, views, 3))
+        rays[..., :2] = observations
+        rays /= np.linalg.norm(rays, axis=2, keepdims=True)
+        bearings = (rotations.swapaxes(1, 2) @ rays[..., None])[..., 0]
+        cosine = np.min(bearings @ bearings.swapaxes(1, 2), axis=(1, 2))
+        keep = np.flatnonzero(np.degrees(np.arccos(np.clip(cosine, -1., 1.))) >= min_parallax_deg)
+        if not len(keep):
+            return keep, np.empty((0, 3)), np.empty((0, views, 3))
+        projection = np.concatenate((rotations, -(rotations @ centers[..., None])), axis=2)
+        A = observations[keep, :, :, None] * projection[:, 2:3] - projection[:, :2]
+        _, _, vt = np.linalg.svd(A.reshape(len(keep), -1, 4), full_matrices=False)
+        points = vt[:, -1]
+        finite = np.abs(points[:, 3]) >= 1e-8
+        keep = keep[finite]
+        world = points[finite, :3] / points[finite, 3:]
+        xyz = (rotations @ (world[:, None] - centers)[..., None])[..., 0]
+        front = (xyz[..., 2] >= .1).all(axis=1)
+        keep, xyz = keep[front], xyz[front]
+        residual = xyz[..., :2] / xyz[..., 2:] - observations[keep]
+        good = (np.sum(residual**2, axis=2) <= max_reproj_error**2).all(axis=1)
+        return keep[good], world[front][good], xyz[good]

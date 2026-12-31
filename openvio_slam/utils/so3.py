@@ -106,6 +106,20 @@ def log_map(R: np.ndarray) -> np.ndarray:
     return vee(R - R.T) * theta / (2.0 * np.sin(theta))
 
 
+def increment_and_jacobian(phi: np.ndarray):
+    """Compute Exp(phi) and its right Jacobian from one skew and angle."""
+    theta = np.linalg.norm(phi)
+    K = hat(phi)
+    eye = np.eye(3)
+    if theta < 1e-7:
+        return eye + K, eye - .5*K
+    sine = np.sin(theta)
+    a = (1. - np.cos(theta)) / theta**2
+    K2 = K @ K
+    return (eye + (sine/theta)*K + a*K2,
+            eye - a*K + ((theta-sine)/theta**3)*K2)
+
+
 def right_jacobian(phi: np.ndarray) -> np.ndarray:
     """
     Right Jacobian of SO(3), J_r(phi).

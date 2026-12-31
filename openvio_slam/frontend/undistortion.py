@@ -38,10 +38,14 @@ class PinholeCameraModel:
                            [0, self.fy, self.cy],
                            [0, 0, 1]], dtype=float)
 
-        self._map1, self._map2 = cv2.initUndistortRectifyMap(
+        map_x, map_y = cv2.initUndistortRectifyMap(
             self.K, self.dist, None, self.K,
             (self.width, self.height), cv2.CV_32FC1
         )
+
+        # Compile the same float coordinates into OpenCV's linear interpolation
+        # indices once. This avoids converting 307,200 pairs on every VGA frame.
+        self._map1, self._map2 = cv2.convertMaps(map_x, map_y, cv2.CV_16SC2)
 
     def undistort_image(self, img: np.ndarray) -> np.ndarray:
         return cv2.remap(img, self._map1, self._map2, cv2.INTER_LINEAR)

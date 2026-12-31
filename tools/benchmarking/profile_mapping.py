@@ -1,8 +1,9 @@
 """Measure VIO stages during benchmark_vio replay, with the live stack isolated.
 
 Pass the same arguments as tools/benchmark_vio.py. Run from the checkout root.
-Times are calling-thread CPU per method invocation. The selected methods do
-not nest. Camera transport, JPEG decoding and other ROS nodes are excluded.
+Stage times are calling-thread CPU per method invocation. The five slowest
+published frames also show elapsed time from IMU advance through publication.
+Camera transport, JPEG decoding and other ROS nodes are excluded.
 """
 from collections import defaultdict
 from functools import wraps
@@ -28,15 +29,34 @@ def main():
     calls = defaultdict(list)
     points = {}
     node = benchmark_vio.OpenVIOSLAMNode
+    slowest = []
+    frame = {}
 
     def instrument(owner, method):
         original = getattr(owner, method)
 
         @wraps(original)
         def timed(self, *args, **kwargs):
+            if method == '_advance_to':
+                frame.clear()
+                frame.update(start=time.perf_counter_ns(), cpu=time.thread_time_ns(),
+                             stages=defaultdict(float))
             before = time.thread_time_ns()
             result = original(self, *args, **kwargs)
-            calls[method].append(time.thread_time_ns() - before)
+            end = time.thread_time_ns()
+            elapsed = end - before
+            calls[method].append(elapsed)
+            if frame:
+                frame['stages'][method] += elapsed / 1e6
+                if method == '_publish_odometry':
+                    stamp = args[0]
+                    slowest.append(dict(stamp_ns=stamp.sec*10**9 + stamp.nanosec,
+                                        wall_ms=(time.perf_counter_ns()-frame['start'])/1e6,
+                                        thread_ms=(end-frame['cpu'])/1e6,
+                                        stage_cpu_ms=frame['stages']))
+                    slowest.sort(key=lambda row: row['wall_ms'], reverse=True)
+                    del slowest[5:]
+                    frame.clear()
             if method == '_triangulate_and_store':
                 points['retained'] = self._map_pts_count
                 points['capacity'] = self._MAX_MAP_PTS
@@ -56,9 +76,9 @@ def main():
         for method in methods:
             instrument(owner, method)
     benchmark_vio.main()
-    print(json.dumps(dict(points=points, stages={
+    print(json.dumps(dict(points=points, slowest_frames=slowest, stages={
         k: dict(n=len(v), thread_cpu_s=sum(v)/1e9, mean_ms=np.mean(v)/1e6,
-                p95_ms=np.percentile(v, 95)/1e6)
+                p95_ms=np.percentile(v, 95)/1e6, p99_ms=np.percentile(v, 99)/1e6)
         for k, v in calls.items()})))
 
 

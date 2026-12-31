@@ -125,17 +125,18 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
             filter_._visual_update = lambda h, r: False
             if control == "gyro":
                 filter_.update_zero_velocity = lambda sigma: None
-        original = filter_._process_feature
+        original = filter_._process_features
         passed = []
 
-        def observe(feature, *args):
-            result = original(feature, *args)
-            decisions.append((feature.id, result is not None))
-            if trace_updates and result is not None:
-                passed.append(result)
-            return result
+        def observe(features):
+            results = original(features)
+            for feature, result in zip(features, results):
+                decisions.append((feature.id, result is not None))
+                if trace_updates and result is not None:
+                    passed.append(result)
+            return results
 
-        filter_._process_feature = observe
+        filter_._process_features = observe
         if trace_updates:
             update = filter_.update_with_features
 

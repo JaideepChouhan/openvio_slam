@@ -19,7 +19,7 @@ import numpy as np
 from scipy.stats import chi2
 
 from .state import VIOState
-from ..utils.so3 import exp_map, hat, right_jacobian
+from ..utils.so3 import hat, increment_and_jacobian
 from ..utils.quaternion import rot_to_quat
 from ..map.triangulator import Triangulator
 
@@ -190,7 +190,10 @@ class MSCKF:
         # A visually confirmed zero-rate interval does not integrate the
         # samples reserved for calibration. Its attitude transition is
         # independent of gyro bias. Keep a small residual uncertainty.
-        increment = self._eye3 if stopped else exp_map(omega * dt)
+        if stopped:
+            increment = self._eye3
+        else:
+            increment, jacobian = increment_and_jacobian(omega * dt)
         R_new = R @ increment
         # Timeline steps carry the right endpoint, even at split camera times.
         force_rotation = R_new if self.force_at_endpoint else R
@@ -206,7 +209,7 @@ class MSCKF:
         # transported attitude error and gyro bias through the increment.
         phi = self._transition
         phi[:3, :3] = increment.T
-        phi[:3, 9:12] = 0. if stopped else -dt * right_jacobian(omega * dt)
+        phi[:3, 9:12] = 0. if stopped else -dt * jacobian
         dv_dtheta = -dt * (force_rotation @ hat(a_hat))
         if self.force_at_endpoint:
             phi[6:9, :3] = dv_dtheta @ phi[:3, :3]
@@ -241,7 +244,7 @@ class MSCKF:
         """Joseph correction with H selecting only velocity columns 6:9."""
         P = self.state.P
         variance = sigma ** 2
-        S = P[6:9, 6:9] + variance * np.eye(3)
+        S = P[6:9, 6:9] + variance * self._eye3
         K = np.linalg.solve(S.T, P[:, 6:9].T).T
         delta = K @ (-self.state.v_GI)
         # B = (I - KH) P. Keep both Joseph factors and the noise term.
@@ -273,10 +276,7 @@ class MSCKF:
         H_stack = []
         r_stack = []
 
-        # All tracks in the batch use the same pre-correction camera poses.
-        cameras = self._camera_poses()
-        for feat in marginalized_features:
-            result = self._process_feature(feat, cameras)
+        for result in self._process_features(marginalized_features):
             if result is not None:
                 H_tilde, r_tilde = result
                 H_stack.append(H_tilde)
@@ -313,65 +313,72 @@ class MSCKF:
                 for i, cam in enumerate(self.state.camera_window)}
 
     def _process_feature(self, feat, cameras=None):
-        """Process one marginalized feature. Returns (H_tilde, r_tilde) or None."""
+        """Project a single track for diagnostics."""
+        return self._process_features([feat], cameras)[0]
+
+    def _process_features(self, features, cameras=None):
+        """Share camera geometry without changing the joint update's row order."""
         if cameras is None:
             cameras = self._camera_poses()
-        cam_indices, poses, obs_for_cams = [], [], []
-        for frame_id, uv in feat.observations:
-            if frame_id in cameras:
-                i, pose = cameras[frame_id]
-                cam_indices.append(i)
-                poses.append(pose)
-                obs_for_cams.append(uv)
+        groups = {}
+        for index, feat in enumerate(features):
+            visible = [(fid, xy) for fid, xy in feat.observations if fid in cameras]
+            if len(visible) >= 3:
+                frames, pixels = zip(*visible)
+                groups.setdefault(frames, []).append((index, pixels))
 
-        if len(cam_indices) < 3:
-            return None
+        results = [None] * len(features)
+        for frames, tracks in groups.items():
+            # Cap temporary Jacobians independently of the detector's feature cap.
+            for start in range(0, len(tracks), 16):
+                chunk = tracks[start:start+16]
+                indices, observations = zip(*chunk)
+                try:
+                    projections = self._project_tracks(cameras, frames, np.asarray(observations))
+                except np.linalg.LinAlgError:
+                    # Isolate a bad factorization without losing healthy neighbors.
+                    if len(chunk) > 1:
+                        for i in indices:
+                            results[i] = self._process_feature(features[i], cameras)
+                    continue
+                for k, h, r in projections:
+                    results[indices[k]] = self._gate_track(h, r)
+        return results
 
-        try:
-            p3d_world = self.triangulator.triangulate_dlt(poses, obs_for_cams)
-        except np.linalg.LinAlgError:
-            return None
-
-        if p3d_world is None or not np.isfinite(p3d_world).all():
-            return None
-
-        n_obs = len(cam_indices)
-        H = np.zeros((2 * n_obs, self.state.state_dim))
-        # Project the track in a single batch. Each camera contributes
-        # only its own two rows and six columns to the clone Jacobian.
+    def _project_tracks(self, cameras, frames, observations):
+        """Eliminate each landmark independently, sharing the list of clones."""
+        indices, poses = zip(*(cameras[fid] for fid in frames))
         rotations = np.asarray([rot for rot, _ in poses]).transpose(0, 2, 1)
         centers = np.asarray([center for _, center in poses])
-        xyz = (rotations @ (p3d_world - centers)[:, :, None])[:, :, 0]
-        x, y, z = xyz.T
-        if np.any(z < .1):
-            return None
-        prediction = xyz[:, :2] / z[:, None]
-        r = ((np.asarray(obs_for_cams) - prediction) * self._pixel_scale).ravel()
-        projection = np.zeros((n_obs, 2, 3))
-        projection[:, 0, 0] = projection[:, 1, 1] = 1/z
-        projection[:, :, 2] = -xyz[:, :2] / (z*z)[:, None]
+        keep, _, xyz = self.triangulator.triangulate_tracks(rotations, centers, observations)
+        if not len(keep):
+            return []
+        count, views, _ = xyz.shape
+        x, y, z = xyz.transpose(2, 0, 1)
+        residual = (observations[keep] - xyz[..., :2] / z[..., None]) * self._pixel_scale
+        projection = np.zeros((count, views, 2, 3))
+        projection[..., 0, 0] = projection[..., 1, 1] = 1/z
+        projection[..., 2] = -xyz[..., :2] / (z*z)[..., None]
         projection *= self._pixel_scale[:, None]
-        skew = np.zeros((n_obs, 3, 3))
-        skew[:, 0, 1], skew[:, 0, 2] = -z, y
-        skew[:, 1, 0], skew[:, 1, 2] = z, -x
-        skew[:, 2, 0], skew[:, 2, 1] = -y, x
+        skew = np.zeros((count, views, 3, 3))
+        skew[..., 0, 1], skew[..., 0, 2] = -z, y
+        skew[..., 1, 0], skew[..., 1, 2] = z, -x
+        skew[..., 2, 0], skew[..., 2, 1] = -y, x
         landmark = projection @ rotations
-        H_f = landmark.reshape(2*n_obs, 3)
-        clones = H[:, self.state.IMU_DIM:].reshape(
-            n_obs, 2, self.state.n_cameras, self.state.CAM_DIM)
-        rows = np.arange(n_obs)
-        clones[rows, :, cam_indices, :3] = projection @ skew
-        clones[rows, :, cam_indices, 3:] = -landmark
+        H = np.zeros((count, 2*views, self.state.state_dim))
+        clones = H[:, :, self.state.IMU_DIM:].reshape(
+            count, views, 2, self.state.n_cameras, self.state.CAM_DIM)
+        rows = np.arange(views)
+        clones[:, rows, :, indices, :3] = (projection @ skew).swapaxes(0, 1)
+        clones[:, rows, :, indices, 3:] = -landmark.swapaxes(0, 1)
+        Q, upper = np.linalg.qr(landmark.reshape(count, 2*views, 3), mode='complete')
+        valid = np.linalg.matrix_rank(upper[:, :3]) == 3
+        null = Q[:, :, 3:].swapaxes(1, 2)
+        # Preserve the single-track matrix/vector contraction and gate order.
+        return [(keep[i], null[i] @ H[i], null[i] @ residual[i].ravel())
+                for i in np.flatnonzero(valid)]
 
-        Q_null, upper = np.linalg.qr(H_f, mode='complete')
-        # Eliminating three columns requires a locally observable landmark.
-        if np.linalg.matrix_rank(upper[:3]) < 3:
-            return None
-        A = Q_null[:, 3:]
-
-        H_tilde = A.T @ H
-        r_tilde = A.T @ r
-
+    def _gate_track(self, H_tilde, r_tilde):
         # Chi-squared outlier test
         S = H_tilde @ self.state.P @ H_tilde.T + \
             np.eye(len(r_tilde)) * self.meas_noise

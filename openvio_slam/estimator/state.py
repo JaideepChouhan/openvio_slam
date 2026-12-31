@@ -9,6 +9,7 @@ The nominal state is corrected in the "apply error-state" step.
 """
 
 import numpy as np
+from functools import lru_cache
 from dataclasses import dataclass
 from typing import List
 from ..utils.quaternion import apply_rotation_errors, quat_to_rot, quat_normalize, quat_multiply, quat_exp
@@ -121,9 +122,27 @@ class VIOState:
         self.P = self.P[np.ix_(keep, keep)]
         return removed
 
+    @classmethod
+    @lru_cache(maxsize=32)
+    def _rotation_rows(cls, n_cameras):
+        starts = np.arange(n_cameras + 1) * cls.CAM_DIM + (cls.IMU_DIM - cls.CAM_DIM)
+        starts[0] = 0
+        rows = starts[:, None] + np.arange(3)
+        rows.flags.writeable = False
+        return rows
+
     def apply_error_state(self, delta_x: np.ndarray):
+        self._apply_correction(delta_x, delta_x[self._rotation_rows(self.n_cameras)])
+
+    def _apply_correction(self, delta_x, angles):
         """Apply error-state correction to the nominal state."""
-        self.q_GI = quat_normalize(quat_multiply(self.q_GI, quat_exp(delta_x[0:3])))
+        if self.camera_window:
+            # IMU and clones all use right Hamilton increments.
+            rotations = apply_rotation_errors(
+                [self.q_GI, *(cam.q_GC for cam in self.camera_window)], angles)
+            self.q_GI = rotations[0]
+        else:
+            self.q_GI = quat_normalize(quat_multiply(self.q_GI, quat_exp(angles[0])))
         self.p_GI = self.p_GI + delta_x[3:6]
         self.v_GI = self.v_GI + delta_x[6:9]
         self.b_g  = self.b_g  + delta_x[9:12]
@@ -132,21 +151,18 @@ class VIOState:
         if not self.camera_window:
             return
         errors = delta_x[self.IMU_DIM:].reshape(self.n_cameras, self.CAM_DIM)
-        rotations = apply_rotation_errors(
-            [cam.q_GC for cam in self.camera_window], errors[:, :3])
-        for cam, q, dp in zip(self.camera_window, rotations, errors[:, 3:]):
+        for cam, q, dp in zip(self.camera_window, rotations[1:], errors[:, 3:]):
             cam.q_GC = q
             cam.p_GC = cam.p_GC + dp
 
     def inject_correction(self, delta, posterior):
         """Recenter right errors on the corrected IMU and camera attitudes."""
-        self.apply_error_state(delta)
+        rows = self._rotation_rows(self.n_cameras)
+        angles = delta[rows]
+        self._apply_correction(delta, angles)
         # d Log(Exp(-delta) Exp(delta+e)) / de at e=0 is J_r(delta).
         # Transform both sides, including all cross-covariances, in blocks.
-        starts = np.arange(self.n_cameras + 1) * self.CAM_DIM + (self.IMU_DIM - self.CAM_DIM)
-        starts[0] = 0
-        rows = starts[:, None] + np.arange(3)
-        reset = right_jacobians(delta[rows])
+        reset = right_jacobians(angles)
         posterior[rows] = reset @ posterior[rows]
         posterior.T[rows] = reset @ posterior.T[rows]
         self.P = posterior
