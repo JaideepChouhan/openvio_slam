@@ -227,6 +227,9 @@ class OpenVIOSLAMNode(Node):
         self._position_anchor = es.get('position_anchor', False)
         if type(self._position_anchor) is not bool or (self._position_anchor and not self._anchor_enabled):
             raise ValueError('position_anchor requires attitude_anchor')
+        self._view_recovery = es.get('view_recovery', False)
+        if type(self._view_recovery) is not bool or (self._view_recovery and not self._position_anchor):
+            raise ValueError('view_recovery requires position_anchor')
         self._velocity_block_s = float(es.get('visual_velocity_block_s', .7))
         if not .25 <= self._velocity_block_s <= 2.:
             raise ValueError('Invalid visual_velocity_block_s')
@@ -711,7 +714,8 @@ class OpenVIOSLAMNode(Node):
                           if self._anchor_enabled else None)
                 self._motion = MetricMotion(self._msckf.state, self._velocity_observer,
                                             self._map_limits, now_ns, attitude_anchor=anchor,
-                                            position_anchor=self._position_anchor)
+                                            position_anchor=self._position_anchor,
+                                            view_recovery=self._view_recovery)
         self._initialized = True
         self.get_logger().info(
             f"Static VIO initialized after {initial['gyro_average_s']:.3f}s. "
@@ -991,6 +995,7 @@ class OpenVIOSLAMNode(Node):
             f"Limited: {self._msckf.limited_batches} | "
             f"Fused tracks: {self._msckf.fused_tracks} | "
             f"Metric flow: {motion is not None and motion.active} | "
+            f"View recovery: {motion is not None and motion.recovered} | "
             f"Pos: [{p[0]:.2f}, {p[1]:.2f}, {p[2]:.2f}]m | "
             f"Gyro bias xyz (deg/s): [{bias[0]:.4f}, {bias[1]:.4f}, {bias[2]:.4f}] | "
             f"Sync lag: {self._timeline.lag_ns / 1e6:.1f}ms | Sync rejects: {dict(self._timeline.rejected)} | "

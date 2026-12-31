@@ -40,7 +40,7 @@ def audit(stream, replay):
     """Attribute raw increments without feeding any values back to the filter."""
     sources = ('propagation', 'zupt', 'visual')
     fields = ['segment', 'ns', 'time_s', 'step', 'fit_size', 'fit_age_s', 'conflicts',
-              'sample', 'scale', 'active', 'continuing', 'pending_m',
+              'sample', 'scale', 'active', 'continuing', 'recovered', 'pending_m',
               'flow_norm', 'imu_norm', 'cosine']
     fields += [f'{name}_{axis}_m' for name in (*sources, 'raw', 'output') for axis in 'xyz']
     writer = csv.DictWriter(stream, fieldnames=fields)
@@ -80,6 +80,7 @@ def audit(stream, replay):
                    conflicts=o.conflicts, sample=int(sample is not None),
                    scale=motion.scale, active=int(motion.active),
                    continuing=int(motion.continuing),
+                   recovered=int(motion.recovered),
                    pending_m=np.linalg.norm(motion._reference - motion.position))
         if o.start_ns == ns:
             row.update(evidence(o.blocks))

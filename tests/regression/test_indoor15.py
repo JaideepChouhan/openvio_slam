@@ -84,6 +84,7 @@ def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
     assert node._imu_phase is True
     assert node._anchor_enabled is True
     assert node._position_anchor is True
+    assert node._view_recovery is True
     node.get_parameter.return_value.value += '.missing'
     with pytest.raises(FileNotFoundError):
         Node._load_config(node)
@@ -159,4 +160,7 @@ def test_position_reference_requires_attitude_reference(tmp_path):
     node = Mock()
     node.get_parameter.return_value.value = str(path)
     with pytest.raises(ValueError, match='position_anchor requires attitude_anchor'):
+        OpenVIOSLAMNode._load_config(node)
+    path.write_text('estimator:\n  view_recovery: true\n')
+    with pytest.raises(ValueError, match='view_recovery requires position_anchor'):
         OpenVIOSLAMNode._load_config(node)

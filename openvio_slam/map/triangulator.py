@@ -51,7 +51,7 @@ class Triangulator:
 
     @staticmethod
     def triangulate_tracks(rotations, centers, observations,
-                           min_parallax_deg=2., max_reproj_error=.05):
+                           min_parallax_deg=2., max_reproj_error=.05, *, audit=None):
         """DLT for tracks sharing world-to-camera rotations.
 
         Observations are (tracks, views, 2) in normalized coordinates.
@@ -65,6 +65,9 @@ class Triangulator:
         bearings = (rotations.swapaxes(1, 2) @ rays[..., None])[..., 0]
         cosine = np.min(bearings @ bearings.swapaxes(1, 2), axis=(1, 2))
         keep = np.flatnonzero(np.degrees(np.arccos(np.clip(cosine, -1., 1.))) >= min_parallax_deg)
+        if audit is not None:
+            audit['visible'] += count
+            audit['parallax'] += len(keep)
         if not len(keep):
             return keep, np.empty((0, 3)), np.empty((0, views, 3))
         projection = np.concatenate((rotations, -(rotations @ centers[..., None])), axis=2)
@@ -75,8 +78,14 @@ class Triangulator:
         keep = keep[finite]
         world = points[finite, :3] / points[finite, 3:]
         xyz = (rotations @ (world[:, None] - centers)[..., None])[..., 0]
-        front = (xyz[..., 2] >= .1).all(axis=1)
+        xyz_all_z = xyz[..., 2]
+        front = (xyz_all_z >= .1).all(axis=1)
         keep, xyz = keep[front], xyz[front]
         residual = xyz[..., :2] / xyz[..., 2:] - observations[keep]
         good = (np.sum(residual**2, axis=2) <= max_reproj_error**2).all(axis=1)
+        if audit is not None:
+            audit['finite'] += len(world)
+            audit['positive_depth'] += int((xyz_all_z > 0).all(axis=1).sum())
+            audit['in_front'] += len(keep)
+            audit['reprojection'] += int(good.sum())
         return keep[good], world[front][good], xyz[good]

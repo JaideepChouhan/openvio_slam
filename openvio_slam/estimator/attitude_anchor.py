@@ -25,6 +25,10 @@ class AttitudeAnchor:
         self.target = np.zeros(3)
         self._ray = None
         self.consistent = False
+        self.pair = None
+        self._misses = 0
+        self._created_ns = None
+        self._refreshed = False
 
     def _rotation(self, p, q):
         """Fit reference -> current rotation in calibrated camera axes."""
@@ -66,7 +70,21 @@ class AttitudeAnchor:
         back, reverse, _ = cv2.calcOpticalFlowPyrLK(image, self.reference, q, None, **options)
         keep = ((forward.ravel() == 1) & (error.ravel() < 18) & (reverse.ravel() == 1)
                 & (np.linalg.norm(back-p, axis=1) < 1))
-        return self._rotation(p[keep], q[keep])
+        self.pair = p[keep], q[keep]
+        self._misses = self._misses + 1 if len(self.pair[0]) < self.MIN_POINTS else 0
+        return self._rotation(*self.pair)
+
+    def refresh_startup(self, ns):
+        """Discard an unusable initial image, once, before learning metric depth."""
+        if self._created_ns is None:
+            self._created_ns = ns
+        if (self._refreshed or self._misses < 4 or ns-self._created_ns > 5_000_000_000 or
+                ns-self.check_ns < self.PERIOD_NS):
+            return False
+        self.reference = self.previous = self.pair = None
+        self._misses = 0
+        self._refreshed = True
+        return True
 
     def _observe(self, image, R_GI):
         if self.reference is None:
@@ -85,6 +103,7 @@ class AttitudeAnchor:
         rotation = self._match(image)
         if rotation is None:
             return None
+        self._relative = rotation
         observed = self.reference_GC @ rotation.T @ self.ic.T
         error = cv2.Rodrigues(observed @ R_GI.T)[0].ravel()
         return error if np.linalg.norm(error) < np.deg2rad(15.) else None
@@ -100,6 +119,7 @@ class AttitudeAnchor:
         if self.check_ns is None or ns-self.check_ns >= self.PERIOD_NS:
             self.check_ns = ns
             self._ray = None
+            self.pair = None
             error = self._observe(cv2.pyrDown(gray), R_GI)
             if (error is not None and self.previous is not None and
                     np.linalg.norm(error-self.previous) < np.deg2rad(2.)):
@@ -119,6 +139,46 @@ class AttitudeAnchor:
         limit = self.MAX_RATE * np.clip(dt, 0., .1)
         self.offset += delta * min(1., limit/max(np.linalg.norm(delta), 1.e-12))
         return cv2.Rodrigues(self.offset)[0] @ R_GI
+
+    def fraction(self, rotation):
+        """Estimate displacement and current depth in units of reference depth.
+
+        Reuse the bidirectional thumbnail matches. After removing rotation,
+        p - b = d_xy - b*d_z for a common effective depth. Require spread,
+        overlap and a small residual even when a homography was accepted.
+        """
+        if self.pair is None:
+            return None
+        p, q = self.pair
+        if len(p) < max(24, .5*len(self.points)):
+            return None
+        rot = self.reference_GC.T @ rotation @ self.ic
+        if rot[2, 2] < .9:
+            return None
+        focal = self.K.diagonal()[:2]
+        xy = (p-self.K[:2, 2])/focal
+        uv = (q-self.K[:2, 2])/focal
+        ray = uv @ rot[:, :2].T + rot[:, 2]
+        if ray[:, 2].min() < .5:
+            return None
+        b = ray[:, :2]/ray[:, 2, None]
+        center = b.mean(axis=0)
+        c = b-center
+        if np.linalg.eigvalsh(c.T @ c)[0] < .07**2*len(b):
+            return None
+        diff = xy-b
+        dz = -np.sum(c*diff)/np.sum(c*c)
+        d = np.r_[diff.mean(0)+center*dz, dz]
+        err = np.linalg.norm(diff-d[:2]+b*dz, axis=1)
+        if np.median(err) > .01 or np.count_nonzero(err < .02) < .7*len(b) or d @ d > .35**2:
+            return None
+        # A consistent homography resolves the pitch/translation ambiguity
+        # locally. Never apply this pitch estimate to the published attitude.
+        if self.consistent:
+            plane = np.array([0., 0., 1.]) - self._relative.T @ self._ray
+            if np.linalg.norm(plane-d) < .08 and plane @ plane <= .35**2:
+                d = plane
+        return self.reference_GC @ d, (1.-dz)/rot[2, 2]
 
     def displacement(self, R_GI, depth, limits):
         """Camera displacement in world axes from a fresh frontal plane match.

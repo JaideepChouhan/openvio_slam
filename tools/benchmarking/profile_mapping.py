@@ -6,6 +6,8 @@ published frames also show elapsed time from IMU advance through publication.
 Camera transport, JPEG decoding and other ROS nodes are excluded.
 MetricMotion.update includes the nested attitude and position anchor stages.
 Do not sum their times into the total a second time.
+Add --parallax-audit to repeat triangulation at 1 and 0.5 degrees on
+the same inputs. These extra computations invalidate service timings.
 """
 from collections import defaultdict
 from functools import wraps
@@ -21,6 +23,7 @@ from tools import benchmark_vio
 from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.estimator.msckf import MSCKF
+from openvio_slam.map.triangulator import Triangulator
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
 import numpy as np
@@ -31,6 +34,22 @@ def main():
         raise SystemExit("Use an unused replay domain")
     calls = defaultdict(list)
     points = {}
+    fields = ('visible', 'parallax', 'finite', 'positive_depth', 'in_front', 'reprojection')
+    tracks = dict.fromkeys((*fields, 'tested', 'accepted'), 0)
+    trials = {}
+    if '--parallax-audit' in sys.argv:
+        sys.argv.remove('--parallax-audit')
+        trials = {angle: dict.fromkeys(fields, 0) for angle in (1., .5)}
+    support = dict(fit=0, recovered=0, fallback=0, max_pending_m=0.)
+    triangulate = Triangulator.triangulate_tracks
+
+    def audited(rotations, centers, observations, *args, **kwargs):
+        result = triangulate(rotations, centers, observations, *args, **kwargs, audit=tracks)
+        for angle, stats in trials.items():
+            triangulate(rotations, centers, observations, min_parallax_deg=angle, audit=stats)
+        return result
+
+    Triangulator.triangulate_tracks = staticmethod(audited)
     node = benchmark_vio.OpenVIOSLAMNode
     slowest = []
     service_ms = []
@@ -51,6 +70,14 @@ def main():
             end = time.thread_time_ns()
             elapsed = end - before
             calls[name].append(elapsed)
+            if method == '_gate_track':
+                tracks['tested'] += 1
+                tracks['accepted'] += int(result is not None)
+            if owner is MetricMotion and method == 'update':
+                source = 'fit' if self.active else 'recovered' if self.recovered else 'fallback'
+                support[source] += 1
+                support['max_pending_m'] = max(support['max_pending_m'],
+                                               float(np.linalg.norm(self._reference-self.position)))
             if frame:
                 frame['stages'][name] += elapsed / 1e6
                 if method == '_publish_odometry':
@@ -76,7 +103,7 @@ def main():
                 '_extract_new_features', '_triangulate_and_store', '_publish_odometry')),
         (PinholeCameraModel, ('undistort_image',)),
         (FeatureManager, ('process_frame',)),
-        (MSCKF, ('update_with_features', 'augment_state')),
+        (MSCKF, ('update_with_features', 'augment_state', '_gate_track')),
         (MetricMotion, ('update', 'cameras')),
     ]:
         for method in methods:
@@ -89,7 +116,8 @@ def main():
         service = dict(n=len(service_ms), p95_ms=np.percentile(service_ms, 95),
                        p99_ms=np.percentile(service_ms, 99), max_ms=max(service_ms),
                        over_15fps_budget=sum(ms > 1000/15 for ms in service_ms))
-    print(json.dumps(dict(points=points, service=service, slowest_frames=slowest, stages={
+    print(json.dumps(dict(points=points, tracks=tracks, support=support, parallax_trials=trials,
+                          service=service, slowest_frames=slowest, stages={
         k: dict(n=len(v), thread_cpu_s=sum(v)/1e9, mean_ms=np.mean(v)/1e6,
                 p95_ms=np.percentile(v, 95)/1e6, p99_ms=np.percentile(v, 99)/1e6)
         for k, v in calls.items()})))

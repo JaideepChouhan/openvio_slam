@@ -26,10 +26,14 @@ class MetricMotion:
     # Physical translation and body twist do not share this budget.
     CORRECTION_MPS = .05
     MAX_PENDING_M = .10
+    VIEW_TIMEOUT_NS = 500_000_000
 
-    def __init__(self, state, observer, limits, ns, *, attitude_anchor=None, position_anchor=False):
+    def __init__(self, state, observer, limits, ns, *, attitude_anchor=None, position_anchor=False,
+                 view_recovery=False):
         if position_anchor and attitude_anchor is None:
             raise ValueError('position_anchor requires attitude_anchor')
+        if view_recovery and not position_anchor:
+            raise ValueError('view_recovery requires position_anchor')
         self.observer = observer
         self.limits = limits
         self.window = deque(maxlen=state.max_window)
@@ -37,6 +41,11 @@ class MetricMotion:
         self.rotation = self.origin_R
         self.attitude_anchor = attitude_anchor
         self.position_anchor = position_anchor
+        self.view_recovery = view_recovery
+        self.recovered = False
+        self._reference_depth = self._last_view = self._local = None
+        self._last_supported = self._last_metric_position = None
+        self._moved = False
         self._view_center = self._previous_match = None
         self._alignment = np.zeros(3)
         self._target_scale = None
@@ -146,6 +155,59 @@ class MetricMotion:
         self._reference += change
         self.center += change
 
+    def _check_view(self, ns):
+        """Require consecutive matches before transferring a metric depth."""
+        last, self._last_view = self._last_view, None
+        self._local = None
+        if self._view_center is None:
+            return
+        match = self.attitude_anchor.fraction(self.rotation)
+        if match is None:
+            return
+        fraction, ratio = match
+        o = self.observer
+        depth = None
+        if self.active and not self.continuing:
+            depth = self.scale*o.relative_depth/ratio
+        self._last_view = ns, fraction, depth
+        if (last is None or ns-last[0] > self.VIEW_TIMEOUT_NS
+                or np.linalg.norm(fraction-last[1]) >= .08):
+            return
+
+        lo, hi = self.limits.min_depth_m, self.limits.max_depth_m
+        if depth is not None and last[2] is not None:
+            if lo <= depth <= hi and lo <= last[2] <= hi and abs(depth-last[2]) <= .2*depth:
+                self._reference_depth = .5*(depth+last[2])
+            else:
+                self._reference_depth = None
+        if self._reference_depth is not None and lo <= self._reference_depth*ratio <= hi:
+            self._last_supported = ns
+            self._local = (self._reference_depth*ratio/o.relative_depth,
+                           self._view_center + self._reference_depth*fraction)
+
+    def _recover(self, ns):
+        """Learn depth only from metric fits. Reuse it only in the same view."""
+        if not self.started:
+            return
+        anchor, o = self.attitude_anchor, self.observer
+        if self.active:
+            self._last_metric_position = self.position.copy()
+            self._moved = False
+        if self._last_supported is not None and ns-self._last_supported > o.FIT_NS:
+            self._reference_depth = self._last_view = self._local = self._last_supported = None
+        if o.step is None or ns-anchor.check_ns > self.VIEW_TIMEOUT_NS:
+            self._local = self._last_view = None
+        elif anchor.check_ns == ns:
+            self._check_view(ns)
+        # A scale timeout alone must not move a stationary robot. Wait
+        # for fallback to travel one view check's correction budget.
+        if not self.active and self._local is not None and not self._moved:
+            budget = self.CORRECTION_MPS * anchor.PERIOD_NS * 1.e-9
+            self._moved = np.linalg.norm(self.position-self._last_metric_position) >= budget
+        self.recovered = (not self.active and self._moved and self._local is not None
+                          and self.limits.min_depth_m <= self._local[0]*o.relative_depth
+                          <= self.limits.max_depth_m)
+
     def update(self, ns, state, sample, gray=None):
         o = self.observer
         R = state.R_GI
@@ -171,11 +233,16 @@ class MetricMotion:
         step_rotation = R
         self.rotation = R
         if self.attitude_anchor is not None:
+            if (self.view_recovery and not self.started
+                    and self.attitude_anchor.refresh_startup(ns)):
+                self._view_center = self._previous_match = self._last_view = None
             self.rotation = self.attitude_anchor.update(ns, gray, state.R_GI)
         if self.position_anchor:
             # Use the same attitude for both directions of the lever-arm
             # transform. Keep alignment changes out of the physical twist.
             R = self.rotation
+        if self.view_recovery:
+            self._recover(ns)
         if self.active:
             # Expiring old fit rows can change the scale without a new
             # measurement. Do not retroactively rescale the whole path.
@@ -191,6 +258,17 @@ class MetricMotion:
             gain = min(1., dt/.5, self.CORRECTION_MPS*dt/max(np.linalg.norm(correction), 1.e-12))
             self._reference += delta + gain*correction
             self.velocity = delta/dt
+        elif self.recovered:
+            # Scale a real flow increment. Absolute view alignment affects
+            # only the output reference, never twist, clones or the filter.
+            scale, target = self._local
+            delta = (step_rotation @ o.R.T) @ (scale*o.step-o.lever_step)
+            self.velocity = delta/dt
+            self._reference += delta
+            if self.attitude_anchor.check_ns == ns:
+                error = target - R @ o.arm - self._reference
+                limit = self.CORRECTION_MPS * self.attitude_anchor.PERIOD_NS * 1.e-9
+                self._reference += error*min(.5, limit/max(1.e-12, np.linalg.norm(error)))
         else:
             self._reference += state.p_GI - self.raw
             # Velocity represents the right endpoint. Do not extrapolate it
@@ -204,7 +282,7 @@ class MetricMotion:
                 self.attitude_anchor.reference is not None):
             self._view_center = self.position + R @ o.arm
         self.raw = state.p_GI.copy()
-        if (o.step is None or (was_active and not self.active) or o.conflicts >= 2 or
+        if (self.recovered or o.step is None or (was_active and not self.active) or o.conflicts >= 2 or
                 (not self.active and ns-self.start_ns >= o.FIT_NS) or
                 self.displacement @ self.displacement > 1.):
             self._anchor(R, ns)
