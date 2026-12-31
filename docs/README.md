@@ -28,8 +28,9 @@ from the repository root unless a report says otherwise.
 
 Start with the [Indoor15 profile and acceptance targets](benchmarks/indoor15/profile.md).
 Compare the [December 28 baseline](benchmarks/indoor15/dec-28.md)
-with the [December 29 wiring retest](benchmarks/indoor15/dec-29.md) and
-the [December 30 heading validation](benchmarks/indoor15/dec-30.md).
+with the [December 29 wiring retest](benchmarks/indoor15/dec-29.md),
+the [December 30 heading validation](benchmarks/indoor15/dec-30.md)
+and the [December 31 measured room test](benchmarks/indoor15/room-stops.md).
 The [Pi compute budget](benchmarks/raspberry-pi/budget.md) describes
 the deployment target and the limits of laptop measurements.
 
