@@ -120,3 +120,125 @@ live history. All six scored clips are development data.
   MSCKF still saw the entire scene. The board and VIO share the same
   camera. Independent validation needs a separate reference and a
   natural scene where the starting view changes.
+
+## End-to-end estimator replay
+
+We verified the final code on the full December 30 sequence, starting
+from recorded images and IMU packets. Against the baseline, the filter
+states, final covariance, visual update decisions, metric availability,
+IMU positions, world velocities and map counts matched exactly. Retained
+points reached 1,337. The separately replayed correction and the integrated
+output agreed within 7 × 10⁻¹⁴ in the saved state components.
+
+The profiler timed 4,709 outputs from IMU advance to pose publication.
+Service p95 was 20.07 ms, p99 was 30.66 ms and the maximum was 50.41 ms.
+Zero frames exceeded 66.7 ms. The new stage used 2.95 CPU seconds total,
+**0.63 ms per output on average** and 3.44 ms at p95. At 15 FPS the mean
+equates to about 0.94% of a single laptop core. This includes frames
+that only apply a small rotation. The profiler also sampled the prior
+output quaternion for comparison. Offline service excludes transport,
+queueing and other nodes.
+
+## Did the missing frames cause the drift?
+
+We restored every recorded image inside the original pose interval,
+preserving the initial history, IMU order and right-hand IMU brackets.
+The five extra image times were 107.426, 107.469, 107.540, 107.707
+and 137.210 seconds. Both trials used the same 4,681 scoring poses.
+We recorded the previous rotation just before the new output correction
+in each pass.
+
+| Dec 30 replay | Recorded selection | Five frames restored |
+|---|---:|---:|
+| Pose count | 4,709 | 4,714 |
+| Raw MSCKF attitude RMS | 3.67° | 3.47° |
+| Previous output RMS | 4.37° | 4.26° |
+| Updated output RMS | 1.18° | 1.23° |
+| Updated peak angular error | 7.01° | 5.73° |
+| Updated camera position RMS | 4.20 cm | 5.27 cm |
+| Updated final camera error | 6.80 cm | 8.69 cm |
+| Frames over 66.7 ms in offline replay | 0 | 0 |
+| Timeline resets | 0 | 0 |
+
+At 240.48 s the updated error fell from 7.01° to 5.13° with the extra
+images. The largest residual then occurred at 112.24 s. Frame selection
+changed the downstream trajectory and peak errors. It explains only a
+small part of the original RMS on this sequence. Processing every image
+also increased position error. Keep the 15 FPS limit and test frame
+selection again when working on translation.
+
+## Real-time load on the laptop
+
+We ran one pair of 1× ROS replays on the i7-8650U with AC power,
+automatic scheduling, one OpenCV thread and one BLAS thread. The
+December 29 sideways recording supplied compressed JPEGs and IMU messages
+in arrival order. The camera bridge, VIO, dashboard and a local WebSocket
+reader ran together on an isolated domain. This test excludes live USB,
+Wi-Fi, phone capture and browser rendering. We scored seconds 8–31
+of each 32 s replay. This is a short load check, below the 60 s acceptance
+duration.
+
+| Measurement | Baseline | Updated |
+|---|---:|---:|
+| Poses / input frames | 345 / 345 | 345 / 345 |
+| VIO CPU, one logical core = 100% | 54.8% | 53.2% |
+| Bridge + VIO + dashboard CPU, same units | 98.3% | 96.5% |
+| Busiest VIO thread, peak one-second CPU | 48.3% | 47.6% |
+| Host CPU, average across logical cores | 31.3% | 24.6% |
+| Worker service p95 / p99 | 61.3 / 83.3 ms | 45.0 / 65.9 ms |
+| Longest service | 116.9 ms | 99.2 ms |
+| Frames over 66.7 ms | 15 | 4 |
+| Pose age p95 | 190.3 ms | 166.7 ms |
+| Peak sampled package temperature | 83 °C | 75 °C |
+| Package throttle counter increase | 0 | 0 |
+
+Worker time runs from dequeue through pose publication. Pose age also
+includes earlier transport and queueing. The different background loads
+preclude claiming a speedup. The new reference adds work.
+
+Two of the four overruns occurred on reference check frames, both at
+about 800 MHz. The 99.2 ms frame fell between checks. It consumed
+41.7 ms of worker CPU and spent 48.8 ms runnable but waiting on Linux.
+On another frame the ORB stage alone used 23.8 ms of CPU at about
+1 GHz. Averages can conceal these bursts. We did not adjust CPU
+policy, queues, thread affinity or image rate.
+
+Unpaced back-to-back offline experiments did saturate a logical core
+and increment the package throttle counter. We added pauses between
+batches in the local replay harness to let the laptop cool. Those
+pauses are outside per-frame timers and absent from the deployed code.
+Use the [Pi budget](../../benchmarks/raspberry-pi/budget.md) and repeat
+on-device under navigation load before raising the rate.
+
+## Repeat the experiment
+
+Use a sourced ROS workspace, the continuous recording, its saved image
+timestamps from `live_trace` and the corresponding checkerboard cache.
+Use the same revision for both profiles and an unused replay domain.
+The earlier profile can be reproduced by setting only
+`estimator.attitude_anchor` to false in a temporary copy.
+
+```bash
+export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=87 ROS_LOCALHOST_ONLY=1
+out=$(mktemp -d)
+sed 's/attitude_anchor: true/attitude_anchor: false/' config/indoor15.yaml > "$out/before.yaml"
+cp config/indoor15.yaml "$out/after.yaml"
+for mode in before after
+do
+    python3 tools/benchmarking/profile_mapping.py "$BAG" "$out/$mode.npz" \
+        --cv 1 --warmup-ms 250 --trace-map --rig-yaml config/uno_phone_rig.yaml \
+        --slam-yaml "$out/$mode.yaml" --live-mask "$LIVE" --match-odom
+done
+python3 tools/benchmarking/metric_drift.py "$CORNERS" config/uno_phone_rig.yaml \
+    "$out/before.npz" "$out/after.npz" --bag "$BAG" --motion
+```
+
+For the restored-frame test, replace the live mask's `image_ns` array
+with the original timestamps of **all** recorded `/image` messages in its
+inclusive time span. Keep `--match-odom` enabled to preserve the same IMU
+bracketing. Score both outputs together to intersect their timestamps.
+
+The profiler reports the incremental stage under `stages.attitude_anchor`
+and frame timing under `service`. Only the two continuous recordings have
+complete startup history. For short recordings omit both mask flags.
+Keep raw bags and temporary traces outside Git.
