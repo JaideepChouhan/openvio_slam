@@ -9,8 +9,9 @@ sampling schedule, recovery budget and measured trade-offs.
 More points would currently give a denser picture of an inaccurate scene.
 
 The current opt-in configuration also tests a [visual attitude reference](../../experiments/10-heading/orientation.md).
-It assumes a nearly frontal scene that the camera revisits. The position
-correction reuses this view when two metric checks agree. Set
+It assumes a nearly frontal scene that the camera revisits. The
+[position correction](../../experiments/08-scale/position.md) reuses this view
+when two metric checks agree. Set
 `estimator.position_anchor` to `false` to keep only the attitude correction.
 Disable both `position_anchor` and `attitude_anchor` for the earlier output.
 
