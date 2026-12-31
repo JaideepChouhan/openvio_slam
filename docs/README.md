@@ -31,6 +31,8 @@ Compare the [December 28 baseline](benchmarks/indoor15/dec-28.md)
 with the [December 29 wiring retest](benchmarks/indoor15/dec-29.md),
 the [December 30 heading validation](benchmarks/indoor15/dec-30.md)
 and the [December 31 measured room test](benchmarks/indoor15/room-stops.md).
+The [scale recovery replay](benchmarks/indoor15/recovery.md) explains how
+the output recovers after long pauses and where visual tracks fail.
 The [Pi compute budget](benchmarks/raspberry-pi/budget.md) describes
 the deployment target and the limits of laptop measurements.
 

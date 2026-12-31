@@ -8,6 +8,9 @@ those returns grew from **7.08 to 27.17 to 44.23 cm** against a 3 cm final
 target. There were no missing poses inside the published time span. No sparse
 points were admitted.
 
+The [follow-up recovery experiment](recovery.md) replays this recording
+with an updated output model. The live baseline below is unchanged.
+
 ![Forward position initially tracks the 10 cm move but drifts backward on later trips. The ruler marks show the six independently labelled stops.](room-stops.png)
 
 ## What we measured
@@ -185,7 +188,8 @@ python3 tools/benchmarking/route_holds.py replay.npz "$rig" marks.txt \
   --distance-cm 10 --audit-fallback
 ```
 
-For the comparison copy the profile, set `estimator.position_anchor`
+With newer profiles disable `estimator.view_recovery` for this historical
+benchmark. For the comparison copy the profile, set `estimator.position_anchor`
 to `false` and replay to another path. The commands above run without the
 local cooling pauses. The audit requires a matched trace ending in fallback
 and refuses to score a tail it cannot reproduce.

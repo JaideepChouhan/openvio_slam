@@ -215,13 +215,13 @@ on-device under navigation load before raising the rate.
 Use a sourced ROS workspace, the continuous recording, its saved image
 timestamps from `live_trace` and the corresponding checkerboard cache.
 Use the same revision for both profiles and an unused replay domain.
-Disable the later position correction for both trials, then disable
+Disable view recovery and position correction for both trials, then disable
 `estimator.attitude_anchor` for the earlier output only.
 
 ```bash
 export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=87 ROS_LOCALHOST_ONLY=1
 out=$(mktemp -d)
-sed 's/position_anchor: true/position_anchor: false/' config/indoor15.yaml > "$out/after.yaml"
+sed 's/view_recovery: true/view_recovery: false/;s/position_anchor: true/position_anchor: false/' config/indoor15.yaml > "$out/after.yaml"
 sed 's/attitude_anchor: true/attitude_anchor: false/' "$out/after.yaml" > "$out/before.yaml"
 for mode in before after
 do

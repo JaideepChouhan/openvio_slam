@@ -10,13 +10,15 @@ More points would currently give a denser picture of an inaccurate scene.
 
 The [measured room test](room-stops.md) reached 14.07 Hz with a pose for
 every in-span image. Metric tracking expired after one forward move.
-The final return error reached 44.23 cm and the sparse map remained empty.
+The [view recovery replay](recovery.md) reduced the final return error from
+44.23 to 1.06 cm on the same recording. The sparse map remained empty.
 
 The current opt-in configuration also tests a [visual attitude reference](../../experiments/10-heading/orientation.md).
 It assumes a nearly frontal scene that the camera revisits. The
 [position correction](../../experiments/08-scale/position.md) reuses this view
-when two metric checks agree. Set
-`estimator.position_anchor` to `false` to keep only the attitude correction.
+when two metric checks agree. Disable `estimator.view_recovery` to reproduce
+the original room test. Also set `estimator.position_anchor` to `false`
+to keep only the attitude correction.
 Disable both `position_anchor` and `attitude_anchor` for the earlier output.
 
 ## Operating limits
