@@ -82,6 +82,7 @@ def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
     assert node._map_limits.min_views == 4
     assert node._pacer.period_ns == round(1e9/15)
     assert node._imu_phase is True
+    assert node._anchor_enabled is True
     node.get_parameter.return_value.value += '.missing'
     with pytest.raises(FileNotFoundError):
         Node._load_config(node)

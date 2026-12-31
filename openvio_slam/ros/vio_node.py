@@ -39,6 +39,7 @@ from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
 from openvio_slam.imu.accel import AccelCalibration
 from openvio_slam.estimator.visual_velocity import VisualVelocity
+from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
@@ -220,6 +221,9 @@ class OpenVIOSLAMNode(Node):
         if type(self._metric_motion) is not bool or (self._metric_motion and
                 (es.get('visual_velocity') is not True or not self._map_limits)):
             raise ValueError('metric_motion requires visual_velocity and map admission limits')
+        self._anchor_enabled = es.get('attitude_anchor', False)
+        if type(self._anchor_enabled) is not bool or (self._anchor_enabled and not self._metric_motion):
+            raise ValueError('attitude_anchor requires metric_motion')
         self._velocity_block_s = float(es.get('visual_velocity_block_s', .7))
         if not .25 <= self._velocity_block_s <= 2.:
             raise ValueError('Invalid visual_velocity_block_s')
@@ -570,8 +574,11 @@ class OpenVIOSLAMNode(Node):
 
             # Copy camera window for thread‑safe triangulation
             if self._motion is not None:
-                self._motion.update(stamp.sec*10**9 + stamp.nanosec, self._msckf.state,
-                                    self._visual_sample)
+                ns = stamp.sec*10**9 + stamp.nanosec
+                self._motion.update(ns, self._msckf.state, self._visual_sample)
+                if self._motion.attitude_anchor is not None:
+                    self._motion.rotation = self._motion.attitude_anchor.update(
+                        ns, gray, self._msckf.state.R_GI)
                 cam_window = self._motion.cameras(self._msckf.state) if marginalized else []
             else:
                 cam_window = list(self._msckf.state.camera_window)
@@ -702,6 +709,9 @@ class OpenVIOSLAMNode(Node):
             if self._metric_motion:
                 self._motion = MetricMotion(self._msckf.state, self._velocity_observer,
                                             self._map_limits, now_ns)
+                if self._anchor_enabled:
+                    self._motion.attitude_anchor = AttitudeAnchor(
+                        self._camera_model.K, self._msckf.R_IC)
         self._initialized = True
         self.get_logger().info(
             f"Static VIO initialized after {initial['gyro_average_s']:.3f}s. "

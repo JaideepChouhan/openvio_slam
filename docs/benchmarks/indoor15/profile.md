@@ -8,6 +8,10 @@ sampling schedule, recovery budget and measured trade-offs.
 66.7 ms period. Position and depth still miss the proposed accuracy targets.
 More points would currently give a denser picture of an inaccurate scene.
 
+The current opt-in configuration also tests a [visual attitude reference](../../experiments/10-heading/orientation.md).
+It assumes a nearly frontal scene that the camera revisits. Set
+`estimator.attitude_anchor` to `false` for the previous output.
+
 ## Operating limits
 
 Use [indoor15.yaml](../../../config/indoor15.yaml) with the

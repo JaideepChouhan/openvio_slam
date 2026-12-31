@@ -16,6 +16,7 @@ import time
 # benchmark_vio initializes the replay ROS domain and native worker limits.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools import benchmark_vio
+from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.estimator.msckf import MSCKF
 from openvio_slam.frontend.feature_manager import FeatureManager
@@ -30,9 +31,11 @@ def main():
     points = {}
     node = benchmark_vio.OpenVIOSLAMNode
     slowest = []
+    service_ms = []
     frame = {}
 
-    def instrument(owner, method):
+    def instrument(owner, method, label=None):
+        name = label or method
         original = getattr(owner, method)
 
         @wraps(original)
@@ -45,13 +48,14 @@ def main():
             result = original(self, *args, **kwargs)
             end = time.thread_time_ns()
             elapsed = end - before
-            calls[method].append(elapsed)
+            calls[name].append(elapsed)
             if frame:
-                frame['stages'][method] += elapsed / 1e6
+                frame['stages'][name] += elapsed / 1e6
                 if method == '_publish_odometry':
                     stamp = args[0]
+                    service_ms.append((time.perf_counter_ns()-frame['start'])/1e6)
                     slowest.append(dict(stamp_ns=stamp.sec*10**9 + stamp.nanosec,
-                                        wall_ms=(time.perf_counter_ns()-frame['start'])/1e6,
+                                        wall_ms=service_ms[-1],
                                         thread_ms=(end-frame['cpu'])/1e6,
                                         stage_cpu_ms=frame['stages']))
                     slowest.sort(key=lambda row: row['wall_ms'], reverse=True)
@@ -75,8 +79,14 @@ def main():
     ]:
         for method in methods:
             instrument(owner, method)
+    instrument(AttitudeAnchor, 'update', 'attitude_anchor')
     benchmark_vio.main()
-    print(json.dumps(dict(points=points, slowest_frames=slowest, stages={
+    service = {}
+    if service_ms:
+        service = dict(n=len(service_ms), p95_ms=np.percentile(service_ms, 95),
+                       p99_ms=np.percentile(service_ms, 99), max_ms=max(service_ms),
+                       over_15fps_budget=sum(ms > 1000/15 for ms in service_ms))
+    print(json.dumps(dict(points=points, service=service, slowest_frames=slowest, stages={
         k: dict(n=len(v), thread_cpu_s=sum(v)/1e9, mean_ms=np.mean(v)/1e6,
                 p95_ms=np.percentile(v, 95)/1e6, p99_ms=np.percentile(v, 99)/1e6)
         for k, v in calls.items()})))

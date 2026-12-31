@@ -33,7 +33,7 @@ class MetricMotion:
         self.window = deque(maxlen=state.max_window)
         self.origin_R = state.R_GI
         self.rotation = self.origin_R
-        self.quaternion = state.q_GI.copy()
+        self.attitude_anchor = None
         self.ns = ns
         self.position = state.p_GI.copy()
         self.velocity = state.v_GI.copy()
@@ -57,6 +57,10 @@ class MetricMotion:
         # attitude estimates as a heuristic, without claiming independence.
         o = self.observer
         return .5 * o.relative_depth * ((self.origin_R @ o.R - R) @ o.ic[:, 2])
+
+    @property
+    def quaternion(self):
+        return rot_to_quat(self.rotation)
 
     @property
     def continuing(self):
@@ -115,16 +119,15 @@ class MetricMotion:
         # odometry sources each time a surface crosses that boundary.
         self.active = (self.scale is not None and
                        .1 < self.scale*o.relative_depth <= self.limits.max_depth_m)
-        # Temper filter corrections with a bounded fraction of the original
-        # gyro solution. These attitudes are correlated, so this is an
-        # output heuristic only. Keep it continuous through scale expiry.
+        # This blend is part of the translation model and legacy output.
+        # With a visual anchor, publish the corrected filter rotation instead.
+        # Keep visual drift corrections out of velocity and lever-arm steps.
         if self.active or self.started:
             self.started = True
             angle = cv2.Rodrigues(R.T @ self.origin_R @ o.R)[0]
             weight = min(1./3., np.deg2rad(2.)/max(np.linalg.norm(angle), 1.e-12))
             R = R @ cv2.Rodrigues(weight*angle)[0]
         self.rotation = R
-        self.quaternion = rot_to_quat(R)
         if self.active:
             target = self.center + self.scale * (
                 self.displacement + self._axis_error(R) - self.axis_error) - R @ o.arm
