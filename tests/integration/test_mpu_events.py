@@ -23,7 +23,13 @@ def driver():
     return node
 
 
-def test_mixed_stream_all_chunk_boundaries():
+def test_mixed_stream_all_chunk_boundaries(monkeypatch):
+    # The ROS clock in driver() is frozen. Freeze the parser's monotonic
+    # clock too so a scheduler pause cannot simulate a host clock jump.
+    clock = Mock()
+    clock.monotonic_ns.return_value = 10**9
+    clock.monotonic.return_value = 1.
+    monkeypatch.setattr('openvio_slam.imu.imu_publisher_node.time', clock)
     a = packet(0x55, struct.pack('<I9f', 100, *range(9)))
     b = packet(0x55, struct.pack('<I9f', 119, *range(9)))
     event = packet(0x56, struct.pack('<I6B', 110, 2, 0, 0x71, 1, 24, 16))
