@@ -41,3 +41,35 @@ def test_score_does_not_select_by_estimated_depth_or_fill_missing_poses():
         score(*args, ns[0]+1, FACE, .5, 6.)
     trace['map_image_ns'] = ns+[1, 2, 3]
     assert score(*args, ns[0], FACE, .5, 6.)['initial'] == {'n': 0}
+
+
+def test_live_depth_trace_matches_original_image_and_applies_only_revisions():
+    from io import BytesIO
+    from types import SimpleNamespace as NS
+    from tools.benchmarking.live_depth import DepthTrace
+
+    node = NS(_frame_id=0, _initialized=True, _camera_offset_ns=-100,
+              _motion=NS(active=True), _feature_mgr=NS(n_active=10), _map_pts_count=0,
+              _camera_model=NS(cx=320., cy=240., fx=500., fy=500.))
+    trace = DepthTrace()
+    trace.attach(node)
+
+    def process(n, stamp, gray):
+        n._frame_id += 1
+        if n._frame_id == 2:
+            poses = [(np.eye(3), np.array([0., 0., .2]))] * 2
+            slot = n._map_trace(np.array([0., 0., .7]), poses, [(1, (.1, 0.)), (2, (.2, 0.))])
+            n._map_pts_count += 1
+            n._map_scale_trace([slot], [1.2])
+
+    for t in [25, 90]:
+        trace.process(process, node, NS(sec=1, nanosec=t), None)
+    stream = BytesIO()
+    trace.save(stream)
+    stream.seek(0)
+    with np.load(stream) as z:
+        assert z['map_image_ns'].tolist() == [1_000_000_125]
+        assert z['map_admit_ns'].tolist() == [1_000_000_190]
+        np.testing.assert_array_equal(z['map_ray_ns'], z['image_ns'])
+        np.testing.assert_allclose(z['map_initial_depth'], [.5])
+        np.testing.assert_allclose(z['map_uv_depth_views'], [[370., 240., .6, 2.]])
