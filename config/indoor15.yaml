@@ -13,6 +13,7 @@ frontend:
   scale_factor: 1.2
   n_levels: 8
 map:
+  refine_scale: true  # Revisit recent display depths on confirming metric fits
   reference_tracks: true  # Display only, reuse the fixed thumbnail matches
   max_map_points: 8000
   admission:

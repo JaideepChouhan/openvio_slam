@@ -22,6 +22,27 @@ def dlt_matrix(poses, observations):
     return (xy * projection[:, 2:3] - projection[:, :2]).reshape(-1, 4)
 
 
+def solve_dlt(poses, obs_norm, *, rank_check=False):
+    """Direct Linear Transform triangulation."""
+    if len(poses) < 2:
+        return None
+    A_np = dlt_matrix(poses, obs_norm)
+    try:
+        _, s, Vt = np.linalg.svd(A_np, full_matrices=False)
+    except np.linalg.LinAlgError:
+        return None
+    # Homogeneous DLT has one null direction even for perfect geometry.
+    # In the bounded profile condition the three constrained directions.
+    smallest = s[-2] if rank_check else s[-1]
+    if smallest < 1e-10 or s[0] / smallest > 1e5:
+        return None
+
+    X_h = Vt[-1]
+    if abs(X_h[3]) < 1e-9:
+        return None
+    return (X_h[:3] / X_h[3]).astype(np.float64)
+
+
 class Triangulator:
 
     def triangulate_dlt(

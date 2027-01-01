@@ -24,6 +24,7 @@ from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.estimator.msckf import MSCKF
 from openvio_slam.map.reference_tracks import ReferenceTracks
+from openvio_slam.map.scale_refinement import ScaleRefinement
 from openvio_slam.map.triangulator import Triangulator
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
@@ -138,6 +139,8 @@ def main():
     instrument(AttitudeAnchor, 'update', 'attitude_anchor')
     instrument(MetricMotion, '_align_camera', 'position_anchor')
     instrument(ReferenceTracks, 'update', 'reference_tracks')
+    instrument(ScaleRefinement, 'update', 'revise_depths')
+    instrument(ScaleRefinement, 'record', 'retain_depths')
     benchmark_vio.main()
     if pairs:
         angles, baseline, bound = np.concatenate(pairs).T

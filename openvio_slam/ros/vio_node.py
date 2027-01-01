@@ -32,7 +32,7 @@ from openvio_slam.frontend.frame_queue import FrameQueue
 from openvio_slam.frontend.limits import FramePacer, MapLimits
 
 from openvio_slam.estimator.msckf import MSCKF
-from openvio_slam.map.triangulator import dlt_matrix
+from openvio_slam.map.triangulator import solve_dlt
 from openvio_slam.frontend.orb_extractor import ORBExtractor
 from openvio_slam.frontend.klt_tracker import KLTTracker
 from openvio_slam.frontend.feature_manager import FeatureManager
@@ -42,6 +42,7 @@ from openvio_slam.estimator.visual_velocity import VisualVelocity
 from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.map.reference_tracks import ReferenceTracks
+from openvio_slam.map.scale_refinement import ScaleRefinement
 from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
 from openvio_slam.constraints.zupt import ZUPTDetector
@@ -71,6 +72,9 @@ class OpenVIOSLAMNode(Node):
         self._map_points = np.empty((self._MAX_MAP_PTS, 3), dtype=np.float32)
         self._map_pts_count = 0
         self._map_lock = threading.Lock()  # separate lock for point cloud
+        self._refiner = (ScaleRefinement(self._MAX_MAP_PTS, self._map_limits)
+                         if self._refine_scale else None)
+        self._map_scale_trace = None
 
         # Path for RViz
         self._path = Path()
@@ -235,6 +239,9 @@ class OpenVIOSLAMNode(Node):
             raise ValueError('reference_tracks must be boolean')
         # Historical replay profiles switch view recovery off for ablations.
         self._reference_mapping = self._view_recovery and ma.get('reference_tracks', False)
+        if type(ma.get('refine_scale', False)) is not bool:
+            raise ValueError('refine_scale must be boolean')
+        self._refine_scale = self._metric_motion and ma.get('refine_scale', False)
         self._velocity_block_s = float(es.get('visual_velocity_block_s', .7))
         if not .25 <= self._velocity_block_s <= 2.:
             raise ValueError('Invalid visual_velocity_block_s')
@@ -434,6 +441,8 @@ class OpenVIOSLAMNode(Node):
         self._frame_times.clear()
         with self._map_lock:
             self._map_pts_count = self._map_write_ptr = 0
+            if self._refiner is not None:
+                self._refiner.clear()
         self._feature_mgr = FeatureManager(self._config['frontend'], self._camera_model)
         extrinsic = self._load_extrinsic_yaml()
         self._mount_ready = not extrinsic['placeholder']
@@ -598,7 +607,11 @@ class OpenVIOSLAMNode(Node):
             if len(endpoints) >= 10:
                 self._retired_pts = endpoints[::(len(endpoints)+47)//48].copy()
 
-        # ─ 3. Triangulation outside lock (read‑only, uses copy) ─────────
+        # ─ 3. Refine existing display geometry before admitting this batch.
+        if self._refiner is not None and self._refiner.pending:
+            with self._map_lock:
+                self._refiner.update(self._map_points, self._motion, self._visual_sample,
+                                     self._map_scale_trace)
         if marginalized:
             if self._map_limits and self._img_queue.busy():
                 self._map_busy += 1
@@ -749,6 +762,8 @@ class OpenVIOSLAMNode(Node):
 
         cam_dict = {cam.frame_id: (cam.R_GC, cam.p_GC) for cam in cam_window}
         new_pts = []
+        spans = []
+        trace_id = None
 
         reject_admission = 0
         limits = self._map_limits
@@ -764,8 +779,6 @@ class OpenVIOSLAMNode(Node):
             for frame_id, uv_norm in feat.observations:
                 cam = cam_dict.get(frame_id)
                 if cam is not None:
-                    if not poses:
-                        first_id = frame_id
                     poses.append(cam)
                     obs_norm.append(np.asarray(uv_norm, dtype=np.float64))
 
@@ -795,13 +808,16 @@ class OpenVIOSLAMNode(Node):
                 continue
 
             if limits is not None:
-                if limits.accepts(p3d, poses, obs_norm, self._camera_model):
+                span = limits.depth_span(p3d, poses, obs_norm, self._camera_model)
+                if span is not None:
                     new_pts.append(p3d.astype(np.float32))
+                    spans.append(span)
                     accepted += 1
                     if emitted is not None:
                         emitted.add(feat.id)
                     if self._map_trace is not None:
-                        self._map_trace(first_id, p3d, poses, obs_norm[0])
+                        observed = [(i, xy) for i, xy in feat.observations if i in cam_dict]
+                        trace_id = self._map_trace(p3d, poses, observed)
                 else:
                     reject_admission += 1
                 continue
@@ -856,7 +872,9 @@ class OpenVIOSLAMNode(Node):
             with self._map_lock:
                 new_arr = np.asarray(new_pts, dtype=np.float32)
                 n_new = new_arr.shape[0]
+                start = self._map_write_ptr
                 if n_new >= self._MAX_MAP_PTS:
+                    start = 0
                     self._map_points[:] = new_arr[-self._MAX_MAP_PTS:]
                     self._map_pts_count = self._MAX_MAP_PTS
                     self._map_write_ptr = 0
@@ -870,6 +888,12 @@ class OpenVIOSLAMNode(Node):
                         self._map_points[:n_new - first] = new_arr[first:]
                     self._map_write_ptr = end % self._MAX_MAP_PTS
                     self._map_pts_count = min(self._MAX_MAP_PTS, self._map_pts_count + n_new)
+                if self._refiner is not None:
+                    # Reference matches use a different depth parameterization.
+                    pivot = cam_window[-1].p_GC if emitted is None else None
+                    spans = spans[-self._MAX_MAP_PTS:]
+                    first = trace_id-len(spans)+1 if trace_id is not None else None
+                    self._refiner.record(start, spans, pivot, self._motion, first)
 
             self.get_logger().info(
                 f"Triangulation: {candidates} candidates → {accepted} accepted "
@@ -877,26 +901,7 @@ class OpenVIOSLAMNode(Node):
                 f"parallax:{reject_parallax} reproj:{reject_reproj} depth:{reject_depth} admission:{reject_admission})",
                 throttle_duration_sec=2.0)
 
-    @staticmethod
-    def _triangulate_dlt(poses, obs_norm, *, rank_check=False):
-        """Direct Linear Transform triangulation."""
-        if len(poses) < 2:
-            return None
-        A_np = dlt_matrix(poses, obs_norm)
-        try:
-            _, s, Vt = np.linalg.svd(A_np, full_matrices=False)
-        except np.linalg.LinAlgError:
-            return None
-        # Homogeneous DLT has one null direction even for perfect geometry.
-        # In the bounded profile condition the three constrained directions.
-        smallest = s[-2] if rank_check else s[-1]
-        if smallest < 1e-10 or s[0] / smallest > 1e5:
-            return None
-
-        X_h = Vt[-1]
-        if abs(X_h[3]) < 1e-9:
-            return None
-        return (X_h[:3] / X_h[3]).astype(np.float64)
+    _triangulate_dlt = staticmethod(solve_dlt)
 
     # ── Publishers ────────────────────────────────────────────────────────────
     def _publish_odometry(self, stamp):
@@ -955,7 +960,7 @@ class OpenVIOSLAMNode(Node):
             count = self._map_pts_count
             if count == 0:
                 return
-            pts_arr = self._map_points[:count]
+            pts_arr = self._map_points[:count].copy()
 
         N = pts_arr.shape[0]
         if not np.all(np.isfinite(pts_arr)):

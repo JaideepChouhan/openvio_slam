@@ -2,6 +2,9 @@
 
 [Indoor15 targets](indoor15/profile.md) · [December 28](indoor15/dec-28.md) · [December 29](indoor15/dec-29.md) · [December 30](indoor15/dec-30.md) · [Pi budget](raspberry-pi/budget.md)
 
+The [checkerboard geometry experiment](indoor15/geometry.md) compares the
+same tracked pixels with estimated and independently fitted camera poses.
+
 ## Replay a local recording
 
 Source ROS and the workspace using the [setup guide](../getting-started/README.md).
@@ -26,11 +29,16 @@ For a fixed 8×6 inner-corner board with verified 23 mm squares, also run
 
 ```bash
 python3 tools/calibrate_rig.py extract "$BAG" "$OUT/corners.npz" --square-mm 23
+python3 tools/benchmarking/indoor_report.py "$OUT/base.npz" --cache "$OUT/corners.npz" --bag "$BAG"
 python3 tools/benchmarking/metric_drift.py "$OUT/corners.npz" config/uno_phone_rig.yaml \
   "$OUT/base.npz" "$OUT/repeat.npz" --bag "$BAG" --motion
 ```
 
 ## Interpret the numbers
+
+With a current `--trace-map` recording, `depth.pose_comparison` shows
+initial, revised and checkerboard-pose errors on identical tracks. Older
+traces lack the full observation history and still report first-view depth.
 
 - Compare versions on identical image stamps and a fixed calibration. Use a fresh output directory for each trial.
 - A replay starts with fresh state. The live estimator may carry earlier motion history. [Heading drift](../experiments/10-heading/drift.md) shows why that matters.

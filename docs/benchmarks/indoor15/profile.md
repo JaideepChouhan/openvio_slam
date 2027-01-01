@@ -15,6 +15,8 @@ The [view recovery replay](recovery.md) reduced the final return error from
 The [camera pose and triangulation replay](triangulation.md) recovered
 56 display points with unchanged odometry. Forward board depth still
 misses the target, and room landmark depths remain unverified.
+The [checkerboard pose experiment](geometry.md) tests whether the tracked
+pixels support better depth and measures the effect of revising recent points.
 
 The current opt-in configuration also tests a [visual attitude reference](../../experiments/10-heading/orientation.md).
 It assumes a nearly frontal scene that the camera revisits. The

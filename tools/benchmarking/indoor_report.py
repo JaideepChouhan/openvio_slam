@@ -27,6 +27,58 @@ def board_depth(samples, k, wc, board, half_extent):
     return z[keep], samples[keep, 2]
 
 
+def compare_poses(trace, stamps, wc, board, half_extent):
+    """Solve the same admitted rays with checkerboard-derived camera poses.
+
+    All observations must have an exact image match. Do not interpolate across
+    a missing corner detection or remove rays to make the new solve pass.
+    """
+    from openvio_slam.map.triangulator import solve_dlt
+
+    samples = trace['map_uv_depth_views']
+    counts = samples[:, 3].astype(int)
+    rays, times = trace['map_rays'], trace['map_ray_ns']
+    initial = trace['map_initial_depth']
+    if (len(rays) != counts.sum() or len(times) != len(rays) or len(initial) != len(samples)
+            or (counts < 2).any() or (np.diff(stamps) <= 0).any()):
+        raise ValueError("Invalid map observation or board timeline")
+    # solvePnP reports the board origin in camera axes. wc is camera-to-board.
+    centers = -wc.apply(board)
+    rotations = wc.as_matrix()
+    matches = np.searchsorted(stamps, times)
+    missing = outside = failed = 0
+    errors = []
+    start = 0
+    for i, count in enumerate(counts):
+        rows = slice(start, start+count)
+        start += count
+        t, idx, xy = times[rows], matches[rows], rays[rows]
+        if t[0] != trace['map_image_ns'][i] or (np.diff(t) <= 0).any():
+            raise ValueError("Unordered or misaligned track timestamps")
+        if idx[-1] >= len(stamps) or not np.array_equal(stamps[idx], t):
+            missing += 1
+            continue
+
+        r, c = rotations[idx], centers[idx]
+        ray = r[0] @ np.array([*xy[0], 1.])
+        # Intersection with the board's z=0 plane in the first camera.
+        depth = -c[0, 2]/ray[2] if abs(ray[2]) > 1e-8 else 0.
+        if depth <= 0 or (np.abs((c[0]+depth*ray)[:2]) > half_extent).any():
+            outside += 1
+            continue
+        point = solve_dlt(list(zip(r, c)), xy, rank_check=True)
+        if point is None or not np.isfinite(point).all() or ((point-c)*r[:, :, 2]).sum(1).min() <= 0:
+            failed += 1
+            continue
+        alternative = r[0, :, 2] @ (point-c[0])
+        errors.append(np.abs(np.array([initial[i], samples[i, 2], alternative])/depth-1)*100)
+    result = dict(tracks=len(errors), incomplete=missing, outside_board=outside, failed=failed)
+    if errors:
+        for name, column in zip(('initial', 'revised', 'checkerboard'), np.asarray(errors).T):
+            result[name+'_abs_pct_p50_p90'] = np.percentile(column, [50, 90]).tolist()
+    return result
+
+
 def score(trace, cache, bag):
     with np.load(cache, allow_pickle=False) as data:
         if 'epoch_ns' in data:
@@ -43,6 +95,8 @@ def score(trace, cache, bag):
     matched = np.isin(trace['map_image_ns'], stamps)
     idx = np.searchsorted(stamps, trace['map_image_ns'][matched])
     result = dict(matched=len(idx), board_points=0, median_pnp_px=float(np.median(px)))
+    if "map_ray_ns" in trace:
+        result["pose_comparison"] = compare_poses(trace, stamps, wc, board, half_extent)
     if not len(idx):
         return result
     z, estimate = board_depth(trace['map_uv_depth_views'][matched], k, wc[idx],

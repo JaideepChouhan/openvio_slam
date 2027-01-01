@@ -80,13 +80,19 @@ class MapLimits:
 
     def accepts(self, point, poses, observations, camera):
         """Require depth and reprojection support throughout the observed track."""
+        return self.depth_span(point, poses, observations, camera) is not None
+
+    def depth_span(self, point, poses, observations, camera):
+        """Return the optical depth extrema only after full admission."""
         if len(poses) < self.min_views or len(poses) != len(observations):
-            return False
+            return None
+        near, far = self.max_depth_m, self.min_depth_m
         for (rotation, center), uv in zip(poses, observations):
             x, y, z = rotation.T @ (point-center)
             if not self.min_depth_m <= z <= self.max_depth_m:
-                return False
+                return None
             du, dv = camera.fx*(x/z-uv[0]), camera.fy*(y/z-uv[1])
             if not du*du+dv*dv <= self.max_error_px**2:
-                return False
-        return True
+                return None
+            near, far = min(near, z), max(far, z)
+        return near, far

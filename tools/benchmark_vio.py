@@ -186,17 +186,31 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
         if node._map_limits is None:
             raise ValueError("--trace-map requires map.admission in the profile")
         map_stamps, samples = [], []
+        ray_stamps, rays, initial_depths = [], [], []
 
-        def record_map(first_id, point, poses, uv):
-            # image_ns contains completed frames up through the preceding clone.
-            age = node._frame_id - first_id
-            if not 0 < age <= len(image_ns):
-                raise ValueError("No matching image for map observation")
+        def record_map(point, poses, observations):
+            # Only completed frames precede this one in image_ns. Use raw
+            # image stamps to match checkerboard observations, never bag time.
+            for fid, xy in observations:
+                age = node._frame_id - fid
+                if not 0 <= age <= len(image_ns):
+                    raise ValueError("No matching image for map observation")
+                ray_stamps.append(image_ns[-age] if age else original_ns)
+                rays.append(xy)
             rotation, center = poses[0]
             camera = node._camera_model
             z = (rotation.T @ (point-center))[2]
-            map_stamps.append(image_ns[-age])
-            samples.append((camera.cx+camera.fx*uv[0], camera.cy+camera.fy*uv[1], z, len(poses)))
+            initial_depths.append(z)
+            uv = observations[0][1]
+            map_stamps.append(ray_stamps[-len(poses)])
+            samples.append([camera.cx+camera.fx*uv[0], camera.cy+camera.fy*uv[1], z, len(poses)])
+            return len(samples)-1
+
+        def revise_map(indices, ratios):
+            for index, ratio in zip(indices, ratios):
+                samples[index][2] *= ratio
+
+        node._map_scale_trace = revise_map
 
         node._map_trace = record_map
     advance_ms, lags, residuals = [], [], []
@@ -290,7 +304,11 @@ def replay(node, events, camera_shift_ns=0, trace_updates=False, control=None, t
     data.update(active_tracks=np.asarray(active), map_retained=np.asarray(retained))
     if trace_map:
         node._map_trace = None
+        node._map_scale_trace = None
         data.update(map_image_ns=np.asarray(map_stamps, dtype=np.int64),
+                    map_ray_ns=np.asarray(ray_stamps, dtype=np.int64),
+                    map_rays=np.asarray(rays, dtype=float).reshape(-1, 2),
+                    map_initial_depth=np.asarray(initial_depths),
                     map_uv_depth_views=np.asarray(samples).reshape(-1, 4))
     if trace_zupt:
         data.update(stop_trace.arrays())
