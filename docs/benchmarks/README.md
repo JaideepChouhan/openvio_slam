@@ -10,6 +10,8 @@ The [measured object protocol](indoor15/objects.md) separates first and
 revised depth estimates on a flat surface at a measured distance.
 The [spatial selection replay](indoor15/spatial.md) compares three ways
 to cover more of the image and documents the paced 15 FPS timing check.
+The [low-contrast experiment](indoor15/texture.md) measures how much
+of a printed face those points cover, alongside depth error and CPU cost.
 
 ## Replay a local recording
 

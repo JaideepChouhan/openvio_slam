@@ -25,6 +25,8 @@ In [Indoor15](../benchmarks/indoor15/spatial.md) the pose tracker has
 priority. Short map-only tracks can fill unused slots in one shared
 optical-flow pass, up to 80 combined tracks. These points are split off
 before pose estimation. They enter only the sparse display map.
+The [contrast and motion ranking](../benchmarks/indoor15/texture.md)
+uses the previous frame to prioritize weak corners during movement.
 
 The default live ports are 8443 for the phone relay, 9090 for rosbridge,
 8080 for the dashboard and 8765 for dashboard WebSocket traffic.

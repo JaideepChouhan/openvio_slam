@@ -9,6 +9,10 @@ The two recordings with dark print account for 99 of the 101 box points.
 The blue artwork still has too few points to judge depth accuracy.
 The reliable depth range remains unverified.
 
+**Follow-up.** The [low-contrast experiment](texture.md) revises the
+ranking of supplemental tracks. To reproduce the original selection
+reported below, set `map.spatial_ranking` to `grid` for both modes.
+
 ![Distribution of map points before and after sharing spare tracks, by image cell](spatial.png)
 
 ## Why the box was missing
