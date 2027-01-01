@@ -15,11 +15,12 @@ def test_discovery_excludes_browser_and_groups_transforms(monkeypatch):
         proc('/opt/ros/jazzy/lib/tf2_ros/static_transform_publisher'),
         proc('chrome', 'https://localhost'),
         proc('python3', 'tools/benchmarking/profile_pipeline.py'),
+        proc('python3', 'tools/benchmarking/live_depth.py', 'trace.npz'),
     ]
     monkeypatch.setattr(profile.psutil, 'process_iter', lambda fields: processes)
     groups = profile.discover()
     assert dict(groups) == {'phone_relay': processes[:1], 'rosbridge': processes[1:2],
-                            'static_tf': processes[2:4]}
+                            'static_tf': processes[2:4], 'vio': processes[6:]}
 
 
 def test_profile_uses_one_logical_cpu_as_100_percent_and_sums_pss(monkeypatch):

@@ -2,6 +2,30 @@
 
 January 1, 2027 · [Profile and targets](profile.md) · [Scale correction](sideways.md)
 
+**The live pipeline kept up with most images but did not reliably map the
+near object.** The three runs produced 1,879 map points. Only seven were
+scorable inside the box face, all from one run. Keep the 15 FPS budget
+and improve feature coverage and scale before increasing map density.
+
+![Live point coverage for the board and the box, alongside frame time and pose age](objects.png)
+
+| Box face and starting depth | All points | Scored on box | Box median / p90 error after revision | Scored on screen | Screen median / p90 error after revision |
+|---|---:|---:|---:|---:|---:|
+| Blue artwork, 39 cm | 525 | 0 | No estimate | 144 | 3.76 / 4.41% |
+| Dark print, 51 cm | 696 | 0 | No estimate | 207 | 0.89 / 3.03% |
+| Dark print, 36 cm | 658 | 7 | 17.42 / 18.96% | 218 | 0.81 / 6.35% |
+
+The distances above identify the **starting** poses. During motion, a
+point is evaluated at its own first view. Screen scores use the 23 mm
+board pitch and the inner-corner rectangle. The estimated screen center
+depths at the three starting poses were 87.1, 85.4 and 84.0 cm. The user
+reported approximately 80 cm at the first setup. The box changed appearance
+between the first and second run. Each recording contains three reported
+out-and-back cycles, pooled here as a single run. We cannot claim three
+independent passes at any distance. The attempted 67 cm placement obscured
+the board and was excluded **before** recording. All three completed runs
+are included, even those with no box points.
+
 ## Live stationary check
 
 We ran the seven services on the AC-powered laptop with the calibrated
@@ -154,3 +178,139 @@ image transport, rectification and waiting for IMU data. The profile had
 one expired queued image. The thermal throttle counter increased during
 startup, with no further increment between the first and last full CPU
 samples in the pose span. The results include other host workload effects.
+
+### Dark printed face at 51 and 36 cm
+
+The same box was turned to show higher contrast print. The 51 cm trial
+produced 696 points. With three pixels of inset there were two points
+with a revised median error of 5.27%. Both fell outside the specified
+six-pixel inset. We report zero usable points under the original rule.
+
+At 36 cm the face was just inside the configured 35 cm near limit.
+Median reference depth at the seven scored first observations was 37.34 cm,
+compared with 46.61 cm initially and 43.47 cm after revision. Absolute
+relative error fell from 20.88 / 26.27% to 17.42 / 18.96% (median / p90).
+At three pixels of inset, eight points scored with 17.44% median error.
+At ten pixels, four scored with 14.80% median error. All three masks miss
+the 10% median target. The small sample makes these estimates uncertain.
+Of 1,129 images with board detections, 1,128 supplied a usable reference
+pose. Eighteen admissions shared a missing reference and were excluded
+without interpolation. The other two recordings had no unmatched admissions.
+
+The scoring inputs below use raw image timestamps and outlines on the
+undistorted image, in the order recorded. The reference image is the first
+valid board pose at least one second after the first estimator output.
+Each line is a separate face.json file. Video and other personal data
+stay on the recording machine.
+
+```jsonl
+{"reference_ns":1798800890066737548,"depth_m":0.39,"corners":[[360,372],[501,365],[508,444],[361,449]]}
+{"reference_ns":1798801489696636962,"depth_m":0.51,"corners":[[322,308],[431,305],[433,378],[323,383]]}
+{"reference_ns":1798801670467020996,"depth_m":0.36,"corners":[[321,355],[473,346],[478,464],[323,465]]}
+```
+
+### Compute, reliability and pose across all three runs
+
+The laptop was on AC, with one connected dashboard client. Mean CPU uses
+one logical core as 1.00. The seven services include the camera and ROS
+bridges, relay, static transforms, VIO, IMU and dashboard. Recorder CPU
+is listed separately. The CPU sample count is the number of complete
+two-second intervals inside the odometry span. Frame time is measured in
+the running estimator. Pose age is measured at the bag recorder.
+
+| Metric | 39 cm | 51 cm | 36 cm |
+|---|---:|---:|---:|
+| Camera / pose Hz | 15.00 / 14.99 | 15.00 / 15.00 | 14.99 / 14.94 |
+| Recorded poses / images within pose span | 1,128 / 1,129 | 901 / 901 | 1,024 / 1,027 |
+| IMU samples | 8,167 | 6,607 | 7,537 |
+| Maximum pose interval, ms | 118.6 | 89.6 | 203.5 |
+| Frame processing p95 / max, ms | 32.5 / 169.5 | 31.5 / 105.6 | 31.8 / 92.0 |
+| Frames above 66.7 ms | 4 | 1 | 4 |
+| Pose age p50 / p95, ms | 123.8 / 226.8 | 124.2 / 211.1 | 125.4 / 216.5 |
+| CPU samples | 36 | 29 | 33 |
+| Services, mean / p95 cores | 1.36 / 1.70 | 1.35 / 1.69 | 1.43 / 1.71 |
+| VIO / dashboard, mean cores | 0.56 / 0.41 | 0.57 / 0.41 | 0.59 / 0.44 |
+| Recorder, mean cores | 0.26 | 0.30 | 0.31 |
+| Peak sampled service PSS, MiB | 388.4 | 390.4 | 392.5 |
+| Peak sampled package temperature, °C | 83 | 75 | 76 |
+| Camera position RMS / final error, cm | 4.32 / 7.52 | 3.42 / 6.85 | 4.69 / 8.28 |
+| Orientation RMS, degrees | 3.31 | 2.56 | 1.12 |
+
+All runs had approximately 99.6 Hz IMU with a maximum 11.1 ms interval.
+There were no estimator restarts within a run. Four images lacked poses
+in total, matching the sum of expired queue entries. No overflow was
+reported. The recordings do not establish a one-to-one causal relationship
+between the nine slow frame updates and those four missing poses.
+
+We stopped each recorder before stopping its estimator. All pose stamps
+matched the corresponding prefix of the live trace. The traces continued
+for 26, 25 and 23 frames respectively. All admissions were inside the
+recorded spans, and the point counts matched the live clouds. Last revised
+depths are from trace shutdown, which can include late revisions. Shutdown
+logged a ROS executor exception on each of the first two trials and a
+native termination message on the third after the trace was written. We
+verified that the bags and traces were readable. A clean shutdown of the
+instrumented node remains an engineering issue.
+
+## Why the box was missed
+
+An offline check on each rectified reference image counted ORB candidates
+inside the same six-pixel inset, before spatial bucketing. With the whole
+frame visible the counts were 0, 0 and 0. Restricting ORB to each object's
+outline yielded 56, 56 and 68 interior candidates, of which the grid kept
+9, 16 and 18. This artificial mask is useful for diagnosis only. It uses
+knowledge of the object's position and cannot establish sustained tracking.
+
+For a second test we replayed each full bag twice from a cold start,
+using the same 250 ms warmup, input, timestamps, calibration, frame budget
+and map thresholds. We excluded a fixed region around the checkerboard
+from ORB and KLT in one replay. The region was computed offline from the
+hull of the board across the recording, using the existing
+[mask implementation](../../../tools/benchmarking/natural_replay.py).
+The view anchor could still see the original image. This is a test of
+feature selection, not a fully board-free navigation test.
+
+| Starting distance | Replay mode | Total map points | Box points | Box median / p90 absolute error | Median velocity-observer depth |
+|---|---|---:|---:|---:|---:|
+| 39 cm | Whole frame | 680 | 0 | — | 88.9 cm |
+| 39 cm | Exclude board | 63 | 0 | — | 56.0 cm |
+| 51 cm | Whole frame | 762 | 0 | — | 86.5 cm |
+| 51 cm | Exclude board | 105 | 29 | 20.84 / 23.44% | 38.0 cm |
+| 36 cm | Whole frame | 723 | 11 | 7.58 / 17.82% | 85.2 cm |
+| 36 cm | Exclude board | 1 | 0 | — | 32.2 cm |
+
+The paired replay timestamps matched within each recording. Cold replay
+does not reproduce the live queue, startup or map scheduling. For example,
+the whole-frame replay at 36 cm had 11 scored points and much lower error
+than the seven live points. We use the live numbers for validation.
+
+The median observer depth describes the scene scale used for motion,
+not any particular landmark. In the masked 51 cm replay the box depths
+were **too short** by about 21%. At 36 cm, all 18 emitted observer
+depths fell below 35 cm. Frames with a supported fit fell from 468 to 198,
+and the map retained one point. Masking changes both the tracks and the
+scale fit. It is unsuitable as a blanket fix. The single dominant plane
+assumption warrants testing with depth variation before lowering any gate.
+
+To repeat the offline comparison use fresh output paths for the two modes
+and the same face.json for scoring. Use an isolated ROS domain and keep the
+live pipeline off during timing comparisons.
+
+```bash
+export ROS_DOMAIN_ID=87 OPENBLAS_NUM_THREADS=1
+for mode in full exclude; do
+  flags=()
+  if [ "$mode" = exclude ]; then flags=(--exclude-board "$OUT/corners.npz"); fi
+  python3 tools/benchmarking/profile_mapping.py "$BAG" "$OUT/$mode.npz" \
+    --cv 1 --warmup-ms 250 --trace-map --slam-yaml config/indoor15.yaml \
+    --rig-yaml config/uno_phone_rig.yaml "${flags[@]}"
+  python3 tools/benchmarking/object_depth.py "$OUT/$mode.npz" "$OUT/corners.npz" \
+    "$OUT/face.json" --bag "$BAG"
+done
+```
+
+**Next experiment.** At the same 80-track cap, compare the existing global
+ORB ranking against local candidate selection before ranking. Measure
+retained near and far tracks, CPU, age and scale error together. Keep the
+35 cm cutoff and the six-pixel scoring inset fixed. No tested distance
+qualifies for navigation on this evidence.

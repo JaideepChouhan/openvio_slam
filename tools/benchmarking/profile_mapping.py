@@ -1,6 +1,8 @@
 """Measure VIO stages during benchmark_vio replay, with the live stack isolated.
 
 Pass the same arguments as tools/benchmark_vio.py. Run from the checkout root.
+Add --exclude-board CORNERS.npz to mask the checkerboard for ORB and KLT.
+The full image is still available to other subsystems such as the view anchor.
 Stage times are calling-thread CPU per method invocation. The five slowest
 published frames also show elapsed time from IMU advance through publication.
 Camera transport, JPEG decoding and other ROS nodes are excluded.
@@ -9,6 +11,7 @@ Do not sum their times into the total a second time.
 Add --parallax-audit to inspect the widest ray pairs and repeat triangulation
 at 1 and 0.5 degrees. These extra computations invalidate service timings.
 """
+import argparse
 from collections import defaultdict
 from functools import wraps
 import json
@@ -54,6 +57,22 @@ def ray_pairs(rotations, centers, observations):
 def main():
     if os.environ.get("ROS_DOMAIN_ID") == "0":
         raise SystemExit("Use an unused replay domain")
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--exclude-board', type=Path)
+    extra, remaining = parser.parse_known_args()
+    sys.argv[1:] = remaining
+    if extra.exclude_board:
+        from tools.benchmarking.natural_replay import background_mask, exclude_target
+        with np.load(extra.exclude_board, allow_pickle=False) as cache:
+            mask = background_mask(cache)
+        replay = benchmark_vio.replay
+
+        def masked_replay(node, events, *args, **kwargs):
+            exclude_target(node, mask)
+            return replay(node, events, *args, **kwargs)
+
+        benchmark_vio.replay = masked_replay
+        print('Fraction excluded from ORB and KLT', float(np.mean(mask == 0)))
     calls = defaultdict(list)
     points = {}
     fields = ('visible', 'parallax', 'finite', 'positive_depth', 'in_front', 'reprojection')

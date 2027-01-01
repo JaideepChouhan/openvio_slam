@@ -14,7 +14,7 @@ import psutil
 
 
 COMPONENTS = {
-    'openvio_slam_node': 'vio', 'web_controller_node': 'dashboard',
+    'openvio_slam_node': 'vio', 'live_depth.py': 'vio', 'web_controller_node': 'dashboard',
     'imu_publisher_node': 'imu', 'slam_bridge_node': 'camera_bridge',
     'phone_relay.py': 'phone_relay', 'rosbridge_websocket': 'rosbridge',
     'static_transform_publisher': 'static_tf',
