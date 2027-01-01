@@ -17,6 +17,9 @@ The [camera pose and triangulation replay](triangulation.md) recovered
 misses the target, and room landmark depths remain unverified.
 The [checkerboard pose experiment](geometry.md) tests whether the tracked
 pixels support better depth and measures the effect of revising recent points.
+The [sideways scale experiment](sideways.md) reduced pooled revised depth
+p90 from 13.18% to 8.50% across six board replays. The short December 29
+clips still miss pose targets. The distance sweep remains open.
 
 The current opt-in configuration also tests a [visual attitude reference](../../experiments/10-heading/orientation.md).
 It assumes a nearly frontal scene that the camera revisits. The

@@ -242,6 +242,9 @@ class OpenVIOSLAMNode(Node):
         if type(ma.get('refine_scale', False)) is not bool:
             raise ValueError('refine_scale must be boolean')
         self._refine_scale = self._metric_motion and ma.get('refine_scale', False)
+        self._scale_ramp = es.get('visual_velocity_scale_ramp', False)
+        if type(self._scale_ramp) is not bool:
+            raise ValueError('visual_velocity_scale_ramp must be boolean')
         self._velocity_block_s = float(es.get('visual_velocity_block_s', .7))
         if not .25 <= self._velocity_block_s <= 2.:
             raise ValueError('Invalid visual_velocity_block_s')
@@ -733,7 +736,7 @@ class OpenVIOSLAMNode(Node):
             self._velocity_observer = VisualVelocity(
                 self._msckf.R_IC, self._msckf.p_IC, self._msckf.state.b_g,
                 block_s=self._velocity_block_s, calibration=self._velocity_calibration,
-                startup_s=self._startup_s)
+                startup_s=self._startup_s, scale_ramp=self._scale_ramp)
             if self._metric_motion:
                 anchor = (AttitudeAnchor(self._camera_model.K, self._msckf.R_IC)
                           if self._anchor_enabled else None)

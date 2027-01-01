@@ -2,9 +2,11 @@
 import sys
 from pathlib import Path
 import argparse
+import csv
 import json
 
 import numpy as np
+import yaml
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -79,7 +81,7 @@ def compare_poses(trace, stamps, wc, board, half_extent):
     return result
 
 
-def score(trace, cache, bag):
+def score(trace, cache, bag, *, audit_csv=None, rig_yaml=None, interval=None, segment=1):
     with np.load(cache, allow_pickle=False) as data:
         if 'epoch_ns' in data:
             epoch = int(data['epoch_ns'])
@@ -95,6 +97,12 @@ def score(trace, cache, bag):
     matched = np.isin(trace['map_image_ns'], stamps)
     idx = np.searchsorted(stamps, trace['map_image_ns'][matched])
     result = dict(matched=len(idx), board_points=0, median_pnp_px=float(np.median(px)))
+    if audit_csv:
+        from tools.benchmarking.scale_residual import compare
+        offset_ns = round(yaml.safe_load(rig_yaml.read_text())['camera_time_offset_ms'] * 1e6)
+        with audit_csv.open(newline='') as stream:
+            result['scale_residual'] = compare(csv.DictReader(stream), stamps, wc, board,
+                                               offset_ns, interval, segment)
     if "map_ray_ns" in trace:
         result["pose_comparison"] = compare_poses(trace, stamps, wc, board, half_extent)
     if not len(idx):
@@ -114,7 +122,14 @@ def main():
     parser.add_argument('trace')
     parser.add_argument('--cache')
     parser.add_argument('--bag')
+    parser.add_argument('--audit-csv', type=Path, help='Matching scale_audit.py output')
+    parser.add_argument('--rig-yaml', type=Path, help='Camera time shift used for this audit')
+    parser.add_argument('--interval', type=float, nargs=2, metavar=('FROM', 'TO'),
+                        help='Short interval in audit seconds for the tilt drift check')
+    parser.add_argument('--segment', type=int, default=1)
     args = parser.parse_args()
+    if args.audit_csv and not (args.cache and args.rig_yaml and args.interval):
+        parser.error('--audit-csv needs --cache, --rig-yaml and --interval')
     with np.load(args.trace, allow_pickle=False) as trace:
         tracks, ns = trace['active_tracks'], trace['image_ns']
         result = dict(hz=float((len(ns)-1)*1e9/np.ptp(ns)),
@@ -122,7 +137,8 @@ def main():
                       pct_at_least_15=float(100*np.mean(tracks >= 15)),
                       admissions=len(trace['map_image_ns']))
         if args.cache:
-            result['depth'] = score(trace, args.cache, args.bag)
+            result['depth'] = score(trace, args.cache, args.bag, audit_csv=args.audit_csv,
+                                    rig_yaml=args.rig_yaml, interval=args.interval, segment=args.segment)
         print(json.dumps(result, allow_nan=False))
 
 

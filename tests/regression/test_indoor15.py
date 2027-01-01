@@ -85,6 +85,7 @@ def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
     assert node._anchor_enabled is True
     assert node._position_anchor is True
     assert node._view_recovery is True
+    assert node._scale_ramp is True
     assert node._reference_mapping is True
     node.get_parameter.return_value.value += '.missing'
     with pytest.raises(FileNotFoundError):
@@ -157,9 +158,12 @@ def test_position_reference_requires_attitude_reference(tmp_path):
     from openvio_slam.ros.vio_node import OpenVIOSLAMNode
 
     path = tmp_path/'profile.yaml'
-    path.write_text('estimator:\n  position_anchor: true\n')
+    path.write_text('estimator:\n  visual_velocity_scale_ramp: "true"\n')
     node = Mock()
     node.get_parameter.return_value.value = str(path)
+    with pytest.raises(ValueError, match='visual_velocity_scale_ramp must be boolean'):
+        OpenVIOSLAMNode._load_config(node)
+    path.write_text('estimator:\n  position_anchor: true\n')
     with pytest.raises(ValueError, match='position_anchor requires attitude_anchor'):
         OpenVIOSLAMNode._load_config(node)
     path.write_text('estimator:\n  view_recovery: true\n')

@@ -48,6 +48,9 @@ class Sample:
     body_mps: np.ndarray
     depth_m: float
     coherence: float
+    # Optional audit information for the local acceleration-ramp fit.
+    raw_depth_m: float | None = None
+    ramp_mps3: np.ndarray | None = None
 
 
 @dataclass
@@ -66,7 +69,8 @@ class VisualVelocity:
     PAIR_NS = 120_000_000
     MAX_PAIR_NS = 300_000_000
 
-    def __init__(self, R_IC, p_IC, gyro_bias, *, block_s=.7, calibration=None, startup_s=None):
+    def __init__(self, R_IC, p_IC, gyro_bias, *, block_s=.7, calibration=None, startup_s=None,
+                 scale_ramp=False):
         if not .25 <= block_s <= 2.:
             raise ValueError("Expected block duration between 0.25 and 2 s")
         self.block_ns = round(block_s*1e9)
@@ -74,6 +78,7 @@ class VisualVelocity:
             raise ValueError("Expected startup duration between 0.25 s and block duration")
         self.startup_ns = round(startup_s*1e9) if startup_s else self.block_ns
         self.calibration = calibration
+        self.scale_ramp = scale_ramp
         self.ic = R_IC
         self.arm = p_IC
         self.bias = gyro_bias.copy()
@@ -183,15 +188,45 @@ class VisualVelocity:
         if len(self.fit) < 2 or self.conflicts >= 2:
             return None
         rows = reversed(self.fit)
-        t, xx, xy, yy = next(rows)
+        t, xx, xy, yy = next(rows)[:4]
         if not self._supports(scale, xx, xy, yy):
             return None
-        for t, xx, xy, yy in rows:
+        for row in rows:
+            t, xx, xy, yy = row[:4]
             if ns - t > self.FIT_NS:
                 break
             if self._supports(scale, xx, xy, yy):
                 return t + self.FIT_NS
         return None
+
+    def _ramp_fit(self, scale, xx, xy, yy):
+        """Remove a shared linear acceleration error from admitted changes.
+
+        For a(t) = a0 + j*t, integrating the mean velocity over each of
+        three blocks and taking the same unequal-spacing difference as
+        the flow leaves k*j. Project that time column out of both signals
+        before estimating the slope. No additional IMU integration.
+        """
+        error = yy - 2*scale*xy + scale*scale*xx
+        if len(self.fit) < 5 or error < len(self.fit)*.015**2:
+            return None
+        kk = 0.
+        kx, ky = np.zeros(3), np.zeros(3)
+        for row in self.fit:
+            k, x, y = row[4:]
+            kk += k*k
+            kx += k*x
+            ky += k*y
+        # A drift term must not explain away the excitation for scale.
+        fx = xx - (kx @ kx)/kk
+        fy = yy - (ky @ ky)/kk
+        cross = xy - (kx @ ky)/kk
+        if fx < .5*xx or fy <= 0 or cross < .93*np.sqrt(fx*fy):
+            return None
+        corrected = cross/fx
+        if fy - corrected*cross > .5*error:
+            return None
+        return corrected, cross/np.sqrt(fx*fy), (ky-corrected*kx)/kk
 
     def _estimate(self, start, ns, block):
         def change(a, b):
@@ -209,7 +244,11 @@ class VisualVelocity:
             # expansion cannot start the metric fit.
             if xx > .03**2 and yy > .015**2:
                 if xy > .75*np.sqrt(xx*yy):
-                    self.fit.append((ns, xx, xy, yy))
+                    row = (ns, xx, xy, yy)
+                    if self.scale_ramp:
+                        k = (b.dt+c.dt)*(a.dt+b.dt+c.dt)/6
+                        row += (k, x, y)
+                    self.fit.append(row)
                     self.conflicts = 0
                 elif not self._compatible(ns, xx, xy, yy):
                     self.conflicts += 1
@@ -230,5 +269,15 @@ class VisualVelocity:
         coherence = xy/np.sqrt(xx*yy)
         if coherence < (.93 if len(self.fit) == 2 else .8):
             return None
+        # Keep the raw compatibility check in the same coordinates as the
+        # next incoming row. A trend cannot bootstrap or rescue a rejected fit.
         self._validated_scale = depth
-        return Sample(start, ns, self.R.T @ (depth*block.flow-block.lever), current_depth, coherence)
+        raw_depth, ramp = None, None
+        if self.scale_ramp:
+            candidate = self._ramp_fit(depth, xx, xy, yy)
+            if candidate is not None and .1 < candidate[0]*self.relative_depth < 10:
+                raw_depth = current_depth
+                depth, coherence, ramp = candidate
+                current_depth = depth*self.relative_depth
+        return Sample(start, ns, self.R.T @ (depth*block.flow-block.lever),
+                      current_depth, coherence, raw_depth, ramp)

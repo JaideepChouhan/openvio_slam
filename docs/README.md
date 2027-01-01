@@ -37,6 +37,8 @@ The [triangulation replay](benchmarks/indoor15/triangulation.md) traces the
 first 56 room points and the loss of some accurate forward depth samples.
 The [checkerboard pose comparison](benchmarks/indoor15/geometry.md) separates
 camera-pose error from the effect of tracking and triangulation.
+The [sideways scale investigation](benchmarks/indoor15/sideways.md) shows how
+tilt drift can inflate depth and how to measure the error from saved frames.
 The [Pi compute budget](benchmarks/raspberry-pi/budget.md) describes
 the deployment target and the limits of laptop measurements.
 

@@ -27,6 +27,7 @@ estimator:
   chi2_threshold: 0.95
   pixel_noise: 0.5
   visual_velocity: true
+  visual_velocity_scale_ramp: true  # Check for a changing acceleration error
   visual_velocity_accel_calibration:
     gain: 1.063264221158958
     offset_mps2:

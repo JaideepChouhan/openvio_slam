@@ -4,6 +4,8 @@
 
 The [checkerboard geometry experiment](indoor15/geometry.md) compares the
 same tracked pixels with estimated and independently fitted camera poses.
+The [sideways scale replay](indoor15/sideways.md) measures disagreement
+between optical flow and the IMU, with a repeatable tilt drift check.
 
 ## Replay a local recording
 
