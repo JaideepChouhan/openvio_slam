@@ -309,7 +309,11 @@ for mode in full exclude; do
 done
 ```
 
-**Next experiment.** At the same 80-track cap, compare the existing global
+**Follow-up.** The [spatial selection experiment](spatial.md) uses
+the recordings and face outlines above. For the historical control,
+set `map.spatial_tracks` to `false` in a copy of Indoor15.
+
+**Original experiment plan.** At the same 80-track cap, compare the existing global
 ORB ranking against local candidate selection before ranking. Measure
 retained near and far tracks, CPU, age and scale error together. Keep the
 35 cm cutoff and the six-pixel scoring inset fixed. No tested distance

@@ -21,6 +21,10 @@ The [sideways scale experiment](sideways.md) reduced pooled revised depth
 p90 from 13.18% to 8.50% across six board replays. The short December 29
 clips still miss pose targets. The distance sweep remains open.
 
+The [spatial feature benchmark](spatial.md) fills unused slots with
+map-only tracks. Indoor15 now counts primary and supplemental tracks
+together against the same 80-track ceiling.
+
 The current opt-in configuration also tests a [visual attitude reference](../../experiments/10-heading/orientation.md).
 It assumes a nearly frontal scene that the camera revisits. The
 [position correction](../../experiments/08-scale/position.md) reuses this view

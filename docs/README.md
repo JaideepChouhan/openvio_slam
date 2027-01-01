@@ -39,6 +39,8 @@ The [checkerboard pose comparison](benchmarks/indoor15/geometry.md) separates
 camera-pose error from the effect of tracking and triangulation.
 The [sideways scale investigation](benchmarks/indoor15/sideways.md) shows how
 tilt drift can inflate depth and how to measure the error from saved frames.
+The [spatial selection benchmark](benchmarks/indoor15/spatial.md) checks
+whether filling spare slots changes odometry or the 80-feature limit.
 The [Pi compute budget](benchmarks/raspberry-pi/budget.md) describes
 the deployment target and the limits of laptop measurements.
 

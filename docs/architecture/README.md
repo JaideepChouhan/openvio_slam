@@ -21,6 +21,11 @@ pose. The [time-offset investigation](../experiments/02-timing/synchronization.m
 explains why the image and pose timestamps differ. A gap in receipt
 time can coexist with regular acquisition timestamps.
 
+In [Indoor15](../benchmarks/indoor15/spatial.md) the pose tracker has
+priority. Short map-only tracks can fill unused slots in one shared
+optical-flow pass, up to 80 combined tracks. These points are split off
+before pose estimation. They enter only the sparse display map.
+
 The default live ports are 8443 for the phone relay, 9090 for rosbridge,
 8080 for the dashboard and 8765 for dashboard WebSocket traffic.
 The dashboard preview has its own rate limit. Measure throughput with
