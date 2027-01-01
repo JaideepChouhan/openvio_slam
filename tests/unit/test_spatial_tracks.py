@@ -113,3 +113,46 @@ def test_replay_pacing_preserves_all_events_and_rebases_after_overrun(monkeypatc
     events = [(0, '/image'), (1, '/imu'), (2, '/image'), (3, '/image'), (4, '/image')]
     assert list(profile.Indoor15Events(events)) == events
     assert [call.args[0] for call in clock.sleep.call_args_list] == pytest.approx([1/15-.01]*2)
+
+
+def test_motion_ranking_prefers_weaker_changing_patch_with_same_displacement():
+    tracks = make_tracks()
+    image = GRAY.copy()
+    prior = GRAY.copy()
+    # Same patch geometry and displacement, fourfold contrast difference.
+    for x, intensity in [(40, 200), (120, 50)]:
+        image[76:84, x-4:x+4] = intensity
+        prior[76:84, x-6:x+2] = intensity
+    tracks.fast.detect.return_value = [cv2.KeyPoint(40, 80, 7, response=150),
+                                       cv2.KeyPoint(120, 80, 7, response=35)]
+    for previous in [None, image, image[:100]]:
+        picked = list(tracks._select(image, [], 1, previous))
+        np.testing.assert_array_equal(picked, [[40, 80]])
+    picked = list(tracks._select(image, [], 1, prior))
+    np.testing.assert_array_equal(picked, [[120, 80]])
+
+
+def test_motion_ranking_shares_the_cap_and_honors_exclusions():
+    tracks = make_tracks()
+    tracks.fast.detect.return_value = [
+        cv2.KeyPoint(x, 20, 7, response=50.) for x in [20, 40, 80, 81, 110, 140, 160, 220]]
+    prior = np.full_like(GRAY, 255)
+    primary = np.tile(np.float32([20, 20]), (77, 1))
+    tracks.update(1, GRAY, primary, CAMERA, moving=True, busy=False, previous=prior)
+    assert len(primary) + tracks.n_active == 80
+    # First cell is full, and x=81 is within 10 px of x=80.
+    np.testing.assert_array_equal(tracks.points[:, 0], [80, 110, 140])
+
+
+def test_no_patch_work_without_candidates_or_when_busy(monkeypatch):
+    tracks = make_tracks()
+    prior = GRAY.copy()
+    tracks.fast.detect.return_value = ()
+    score = Mock(side_effect=AssertionError('unexpected patch work'))
+    monkeypatch.setattr(tracks, '_motion_order', score)
+    for frame, busy, moving in [(1, True, True), (2, False, False), (3, False, True)]:
+        tracks.update(frame, GRAY, np.float32([[10, 20]]), CAMERA, moving=moving,
+                      busy=busy, previous=prior)
+    tracks.fast.detect.assert_called_once()
+    score.assert_not_called()
+    assert tracks.n_active == 0

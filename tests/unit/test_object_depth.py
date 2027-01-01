@@ -74,3 +74,16 @@ def test_live_depth_trace_matches_original_image_and_applies_only_revisions():
         np.testing.assert_array_equal(z['map_ray_ns'], z['image_ns'])
         np.testing.assert_allclose(z['map_initial_depth'], [.5])
         np.testing.assert_allclose(z['map_uv_depth_views'], [[370., 240., .6, 2.]])
+
+
+def test_coverage_counts_a_revisited_patch_once_in_the_reference_view():
+    stamps = np.array([12, 25, 35])
+    # 4 cm rightward translation shifts the same physical point 40 px left.
+    trace = dict(map_image_ns=stamps, map_initial_depth=np.ones(3),
+                 map_uv_depth_views=np.array([[285., 210., .8, 4], [245., 210., .4, 4],
+                                               [370., 270., .7, 4]]))
+    board = np.array([[0., 0., 1.], [-.04, 0., 1.], [0., 0., 1.]])
+    out = score(trace, stamps, Rotation.identity(3), board, K, 12, FACE, .5, 6.)
+    assert out['occupied_cells'] == 2
+    assert sum(map(sum, out['face_grid'])) == out['revised']['n'] == 3
+    assert max(map(max, out['face_grid'])) == 2

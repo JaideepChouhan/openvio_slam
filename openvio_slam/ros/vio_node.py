@@ -242,6 +242,9 @@ class OpenVIOSLAMNode(Node):
             raise ValueError('view_recovery requires position_anchor')
         if type(ma.get('spatial_tracks', False)) is not bool:
             raise ValueError('spatial_tracks must be boolean')
+        self._spatial_ranking = ma.get('spatial_ranking', 'grid')
+        if self._spatial_ranking not in ('grid', 'contrast_motion'):
+            raise ValueError('spatial_ranking must be grid or contrast_motion')
         self._spatial_mapping = self._metric_motion and ma.get('spatial_tracks', False)
         if type(ma.get('reference_tracks', False)) is not bool:
             raise ValueError('reference_tracks must be boolean')
@@ -646,7 +649,8 @@ class OpenVIOSLAMNode(Node):
             batch = self._spatial.update(
                 self._frame_id, gray, self._feature_mgr.current_pts, self._camera_model,
                 moving=self._motion.active and not self._last_zupt_applied and self._last_visual_flow_px > .3,
-                busy=self._img_queue.busy())
+                busy=self._img_queue.busy(),
+                previous=self._prev_img if self._spatial_ranking == 'contrast_motion' else None)
             if batch:
                 views = cam_window if marginalized else self._motion.cameras(self._msckf.state)
                 if self._map_limits.has_baseline(views, self._camera_model):

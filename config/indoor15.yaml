@@ -14,6 +14,7 @@ frontend:
   n_levels: 8
 map:
   spatial_tracks: true  # Share unused active slots with display-only FAST tracks
+  spatial_ranking: contrast_motion  # Use grid for the original occupancy-first ranking
   refine_scale: true  # Revisit recent display depths on confirming metric fits
   reference_tracks: true  # Display only, reuse the fixed thumbnail matches
   max_map_points: 8000

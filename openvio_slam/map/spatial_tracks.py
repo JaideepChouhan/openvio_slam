@@ -23,6 +23,7 @@ class SpatialTracks:
     MIN_FREE = 3
     MARGIN = 12
     RADIUS = 10
+    CONTRAST_KERNEL = np.ones((21, 21), np.uint8)
 
     def __init__(self, frontend, orb, min_views, window):
         self.limit = frontend.get('max_active')
@@ -32,6 +33,7 @@ class SpatialTracks:
         self.min_views = min_views
         self.window = window
         self.fast = cv2.FastFeatureDetector_create(frontend['fast_threshold'])
+        self.contrast_floor = max(1, frontend['fast_threshold'])
         self.clear()
 
     def clear(self):
@@ -61,7 +63,7 @@ class SpatialTracks:
             self.retired.append(track)
         self.live = kept
 
-    def update(self, frame_id, gray, primary, camera, *, moving, busy):
+    def update(self, frame_id, gray, primary, camera, *, moving, busy, previous=None):
         """Yield slots to primary refills first, then return mature map candidates."""
         capacity = min(self.MAX_EXTRA, max(0, self.limit - len(primary))) if len(primary) else 0
         self.retired.extend(self.live[capacity:])
@@ -73,12 +75,30 @@ class SpatialTracks:
         if moving and free >= self.MIN_FREE and frame_id - self.last_detect >= self.REFILL_INTERVAL:
             self.last_detect = frame_id
             occupied = list(primary) + [t.pt for t in self.live]
-            for pt in self._select(gray, occupied, free):
+            for pt in self._select(gray, occupied, free, previous):
                 obs = (frame_id, camera.rectified_to_normalized(pt))
                 self.live.append(_Track(pt, [obs]))
         return [t for t in batch if t.n_observations >= self.min_views]
 
-    def _select(self, gray, occupied, free):
+    def _motion_order(self, gray, previous, keys):
+        """Order existing corners by change relative to local contrast.
+
+        Use an inner patch for change and the KLT window for intensity range.
+        One range factor normalizes the change, the second favors lower
+        contrast. The floor limits amplification of noise. This is a ranking
+        heuristic only, with no conversion of intensity to motion or depth.
+        """
+        x, y = cv2.KeyPoint_convert(keys).astype(np.int32).T
+        # An unnormalized 15 x 15 sum fits uint16 (maximum 57,375).
+        delta = cv2.absdiff(gray, previous)
+        change = cv2.boxFilter(delta, cv2.CV_16U, (15, 15), normalize=False)[y, x]
+        if not change.any():
+            return None
+        span = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, self.CONTRAST_KERNEL)[y, x]
+        score = change / np.square(span.astype(float) + self.contrast_floor)
+        return np.argsort(-score, kind='stable')
+
+    def _select(self, gray, occupied, free, previous=None):
         h, w = gray.shape
         rows, cols = self.orb.grid_rows, self.orb.grid_cols
         mask = self.orb.create_exclusion_mask(gray.shape, occupied, self.RADIUS)
@@ -91,18 +111,34 @@ class SpatialTracks:
             if 0 <= x < w and 0 <= y < h:
                 counts[cell(x, y)] += 1
 
-        # Rank by occupancy before response. A strong patch gets its second
-        # point only after every eligible empty cell gets its first.
+        keys = self.fast.detect(gray, mask)
+        if not keys:
+            return
+        order = None
+        if previous is not None and previous.shape == gray.shape:
+            order = self._motion_order(gray, previous, keys)
+
+        # Both policies enforce the same per-cell ceiling and pixel spacing.
+        # With motion evidence, take the strongest normalized changes first.
+        # Otherwise reproduce the original occupancy-first grid selection.
+        candidates = (sorted(keys, key=lambda k: -k.response) if order is None
+                      else (keys[i] for i in order))
         ranked = []
         m = self.MARGIN
-        for kp in sorted(self.fast.detect(gray, mask), key=lambda k: -k.response):
+        for kp in candidates:
             x, y = map(int, kp.pt)
             if not (m <= x < w - m and m <= y < h - m and mask[y, x]):
                 continue
             i = cell(x, y)
             if counts[i] >= self.orb.max_per_cell:
                 continue
-            ranked.append((counts[i], -kp.response, x, y))
+            if order is None:
+                ranked.append((counts[i], -kp.response, x, y))
+            else:
+                yield np.float32([x, y])
+                free -= 1
+                if free == 0:
+                    return
             counts[i] += 1
             cv2.circle(mask, (x, y), self.RADIUS, 0, -1)
         for _, _, x, y in sorted(ranked)[:free]:

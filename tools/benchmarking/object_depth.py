@@ -17,6 +17,14 @@ def plane_depth(samples, intrinsics, camera_to_board, board, ref_rotation, ref_b
     The camera poses are from an external stationary target. Estimated map
     depths do not enter the reference or the decision to include a point.
     """
+    keep, z, _ = project_face(samples, intrinsics, camera_to_board, board, ref_rotation,
+                              ref_board, polygon, depth_m, inset_px)
+    return keep, z
+
+
+def project_face(samples, intrinsics, camera_to_board, board, ref_rotation, ref_board,
+                 polygon, depth_m, inset_px):
+    """Intersect first-view rays and retain their pixels in the reference view."""
     k = np.asarray(intrinsics)
     polygon = np.asarray(polygon, dtype=np.float32)
     if (not np.isfinite(depth_m) or depth_m <= 0 or inset_px < 0 or
@@ -33,7 +41,18 @@ def plane_depth(samples, intrinsics, camera_to_board, board, ref_rotation, ref_b
     pixels = p[:, :2]/depth_m
     keep = np.array([d > 0 and cv2.pointPolygonTest(polygon, tuple(xy), True) >= inset_px
                      for d, xy in zip(z, pixels)], dtype=bool)
-    return keep, z
+    return keep, z, pixels
+
+
+def face_grid(pixels, polygon):
+    """Count samples in a fixed 4 by 4 face grid, independent of estimated depth."""
+    if not len(pixels):
+        return np.zeros((4, 4), dtype=int)
+    corners = np.float32([[0, 0], [4, 0], [4, 4], [0, 4]])
+    transform = cv2.getPerspectiveTransform(np.float32(polygon), corners)
+    xy = cv2.perspectiveTransform(np.asarray(pixels, float).reshape(-1, 1, 2), transform)
+    col, row = np.clip(np.floor(xy[:, 0]).astype(int), 0, 3).T
+    return np.bincount(4*row + col, minlength=16).reshape(4, 4)
 
 
 def metrics(z, estimate):
@@ -60,11 +79,14 @@ def score(trace, stamps, wc, board, k, reference_ns, polygon, depth_m, inset_px)
     samples = trace['map_uv_depth_views'][matched]
     keep = np.zeros(len(idx), dtype=bool)
     truth = np.empty(0)
+    pixels = np.empty((0, 2))
     if len(idx):
-        keep, truth = plane_depth(samples, k, wc[idx], board[idx], wc[ref], board[ref],
-                                  polygon, depth_m, inset_px)
+        keep, truth, pixels = project_face(samples, k, wc[idx], board[idx], wc[ref], board[ref],
+                                           polygon, depth_m, inset_px)
+    grid = face_grid(pixels[keep], polygon)
     return dict(admitted=len(ns), unmatched=int((~matched).sum()),
                 reference_ns=int(reference_ns), distance_m=depth_m, inset_px=inset_px,
+                face_grid=grid.tolist(), occupied_cells=int(np.count_nonzero(grid)),
                 initial=metrics(truth[keep], trace['map_initial_depth'][matched][keep]),
                 revised=metrics(truth[keep], samples[keep, 2]))
 
