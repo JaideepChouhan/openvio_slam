@@ -20,6 +20,7 @@ class DepthTrace:
         self.timing = []
         self.active = []
         self.tracks = []
+        self.spatial = []
         self.counts = []
         self.starts = []
         self.samples = []
@@ -65,11 +66,13 @@ class DepthTrace:
         self.images.append(ns)
         self.active.append(node._motion is not None and node._motion.active)
         self.tracks.append(node._feature_mgr.n_active)
+        self.spatial.append(node._spatial.n_active if node._spatial is not None else 0)
         self.counts.append(node._map_pts_count)
 
     def save(self, stream):
         np.savez(stream, image_ns=np.asarray(self.images, np.int64), frame_ms=self.timing,
                  metric_active=self.active, map_retained=self.counts, active_tracks=self.tracks,
+                 spatial_tracks=self.spatial,
                  map_image_ns=np.asarray(self.origin, np.int64), map_initial_depth=self.initial,
                  map_admit_ns=np.asarray(self.admit, np.int64), starts=self.starts,
                  map_uv_depth_views=np.asarray(self.samples).reshape(-1, 4),

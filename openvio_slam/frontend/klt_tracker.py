@@ -1,12 +1,4 @@
-"""
-frontend/klt_tracker.py
-=======================
-KLT optical flow feature tracker with robust outlier rejection.
-
-Two layers of outlier rejection:
-1. Bidirectional consistency (forward-backward check)
-2. Epipolar RANSAC (fundamental matrix test)
-"""
+"""Shared forward KLT with epipolar rejection for estimator tracks."""
 
 import numpy as np
 import cv2
@@ -43,10 +35,20 @@ class KLTTracker:
             pts_curr:   shape (N, 2) float32 -- tracked positions (NaN for failures)
             valid_mask: shape (N,) bool -- True for valid tracks
         """
-        N = len(pts_prev)
-        if N == 0:
-            return np.zeros((0, 2), dtype=np.float32), np.zeros(0, dtype=bool)
+        points, valid = self._forward(img_prev, img_curr, pts_prev, min_eigenvalue)
+        return self._filter(pts_prev, points, valid)
 
+    def track_split(self, img_prev, img_curr, primary, extra):
+        """Share the pyramid but never let map points vote in pose RANSAC."""
+        n = len(primary)
+        pts = np.concatenate((primary, extra))
+        points, valid = self._forward(img_prev, img_curr, pts)
+        return (*self._filter(primary, points[:n], valid[:n]), points[n:], valid[n:])
+
+    @staticmethod
+    def _forward(img_prev, img_curr, pts_prev, min_eigenvalue=1e-4):
+        if not len(pts_prev):
+            return np.zeros((0, 2), dtype=np.float32), np.zeros(0, dtype=bool)
         pts_prev_f = pts_prev.reshape(-1, 1, 2).astype(np.float32)
 
         # Forward tracking
@@ -56,23 +58,11 @@ class KLTTracker:
             criteria=LKT_CRITERIA, flags=LKT_FLAGS,
             minEigThreshold=min_eigenvalue,
         )
-        pts_curr_f = pts_curr_f.reshape(-1, 2)
-        status_fwd = status_fwd.ravel().astype(bool)
+        return pts_curr_f.reshape(-1, 2), status_fwd.ravel().astype(bool)
 
-        # Backward tracking (bidirectional check)
-        #pts_back_f, status_bwd, _ = cv2.calcOpticalFlowPyrLK(
-        #   img_curr, img_prev, pts_curr_f.reshape(-1, 1, 2), None,
-        #   winSize=LKT_WIN_SIZE, maxLevel=LKT_MAX_LEVEL,
-        #   criteria=LKT_CRITERIA, flags=LKT_FLAGS,
-        #)
-        #pts_back_f = pts_back_f.reshape(-1, 2)
-        #status_bwd = status_bwd.ravel().astype(bool)
-
-        #fb_error = np.linalg.norm(pts_prev - pts_back_f, axis=1)
-        #fb_valid = (fb_error < FB_THRESHOLD)
-        #valid = status_fwd & status_bwd & fb_valid
-        valid = status_fwd.ravel().astype(bool)
-
+    @staticmethod
+    def _filter(pts_prev, pts_curr_f, valid):
+        N = len(pts_prev)
         # Epipolar RANSAC
         valid_indices = np.where(valid)[0]
         if len(valid_indices) >= 8:

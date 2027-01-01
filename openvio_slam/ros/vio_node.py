@@ -42,6 +42,7 @@ from openvio_slam.estimator.visual_velocity import VisualVelocity
 from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.map.reference_tracks import ReferenceTracks
+from openvio_slam.map.spatial_tracks import SpatialTracks
 from openvio_slam.map.scale_refinement import ScaleRefinement
 from openvio_slam.imu.timeline import ImuTimeline, camera_stamp
 from openvio_slam.imu.initializer import VIOInitializer
@@ -49,6 +50,7 @@ from openvio_slam.constraints.zupt import ZUPTDetector
 from openvio_slam.constraints.planar import PlanarConstraint
 
 class OpenVIOSLAMNode(Node):
+    _spatial = None
 
     def __init__(self):
         super().__init__('openvio_slam')
@@ -83,6 +85,9 @@ class OpenVIOSLAMNode(Node):
         # Core SLAM components (initialised when camera info arrives)
         self._camera_model = None
         self._orb = ORBExtractor(config['frontend'])
+        if self._spatial_mapping:
+            self._spatial = SpatialTracks(config['frontend'], self._orb, self._map_limits.min_views,
+                                          config['estimator']['window_size'])
         self._klt = KLTTracker()
         self._feature_mgr = None
         self._msckf = None
@@ -235,6 +240,9 @@ class OpenVIOSLAMNode(Node):
         self._view_recovery = es.get('view_recovery', False)
         if type(self._view_recovery) is not bool or (self._view_recovery and not self._position_anchor):
             raise ValueError('view_recovery requires position_anchor')
+        if type(ma.get('spatial_tracks', False)) is not bool:
+            raise ValueError('spatial_tracks must be boolean')
+        self._spatial_mapping = self._metric_motion and ma.get('spatial_tracks', False)
         if type(ma.get('reference_tracks', False)) is not bool:
             raise ValueError('reference_tracks must be boolean')
         # Historical replay profiles switch view recovery off for ablations.
@@ -440,6 +448,8 @@ class OpenVIOSLAMNode(Node):
         self._initializer = VIOInitializer(self._config['init'])
         self._zupt = ZUPTDetector(self._config['constraints'])
         self._visual_flow_valid = self._last_zupt_applied = False
+        if self._spatial is not None:
+            self._spatial.clear()
         self._path.poses.clear()
         self._frame_times.clear()
         with self._map_lock:
@@ -468,6 +478,8 @@ class OpenVIOSLAMNode(Node):
             # gate cannot use an old image. Keep the IMU marginal and origin.
             self._prev_img = self._prev_kps = None
             self._feature_mgr.clear_tracks()
+            if self._spatial is not None:
+                self._spatial.clear()
             self._msckf.state.clear_camera_window()
             self._visual_flow_valid = self._last_zupt_applied = False
             self._camera_recoveries += 1
@@ -630,6 +642,16 @@ class OpenVIOSLAMNode(Node):
             if batch:
                 self._triangulate_and_store(*batch, emitted=self._reference_tracks.emitted)
 
+        if self._spatial is not None and self._motion is not None:
+            batch = self._spatial.update(
+                self._frame_id, gray, self._feature_mgr.current_pts, self._camera_model,
+                moving=self._motion.active and not self._last_zupt_applied and self._last_visual_flow_px > .3,
+                busy=self._img_queue.busy())
+            if batch:
+                views = cam_window if marginalized else self._motion.cameras(self._msckf.state)
+                if self._map_limits.has_baseline(views, self._camera_model):
+                    self._triangulate_and_store(batch, views)
+
         # ─ 4. Publish odometry ──────────────────────────────────────────
         rest = self._zupt.rest_bias
         if rest is not None:
@@ -674,7 +696,12 @@ class OpenVIOSLAMNode(Node):
         as the visual-motion gate for ZUPT (see _process_frame)."""
         if self._prev_img is not None and self._feature_mgr.n_active > 0:
             prev_pts = self._feature_mgr.current_pts
-            pts_curr, valid = self._klt.track(self._prev_img, gray, prev_pts)
+            if self._spatial is not None and self._spatial.n_active:
+                pts_curr, valid, extra, ok = self._klt.track_split(
+                    self._prev_img, gray, prev_pts, self._spatial.points)
+                self._spatial.advance(self._frame_id, extra, ok, gray.shape, self._camera_model)
+            else:
+                pts_curr, valid = self._klt.track(self._prev_img, gray, prev_pts)
             n_valid = int(np.count_nonzero(valid))
             if n_valid > 0:
                 flow = np.linalg.norm(pts_curr[valid] - prev_pts[valid], axis=1)
@@ -1003,6 +1030,7 @@ class OpenVIOSLAMNode(Node):
         overflow, expired, retained = self._img_queue.counts()
         wait_ms = 1000 * np.percentile(waits, 95) if waits else 0.
         n_feats = self._feature_mgr.n_active if self._feature_mgr else 0
+        n_spatial = self._spatial.n_active if self._spatial is not None else 0
         p = self._msckf.state.p_GI if self._initialized else np.zeros(3)
         bias = np.degrees(self._msckf.state.b_g)
 
@@ -1014,7 +1042,7 @@ class OpenVIOSLAMNode(Node):
         self.get_logger().info(
             f"  Frames: {self._frame_id} | Avg: {avg_ms:.1f}ms | "
             f"Paced out: {self._pacer.skipped if self._pacer else 0} | "
-            f"Features: {n_feats} | MapPts: {n_map} | "
+            f"Features: {n_feats + n_spatial} (map-only {n_spatial}) | MapPts: {n_map} | "
             f"Visual batches rejected: {self._msckf.rejected_batches}/{self._msckf.visual_batches} | "
             f"Limited: {self._msckf.limited_batches} | "
             f"Fused tracks: {self._msckf.fused_tracks} | "

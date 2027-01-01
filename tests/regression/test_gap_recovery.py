@@ -62,6 +62,7 @@ def test_recovery_while_moving_propagates_every_step_without_stale_zupt(monkeypa
         if i == 0:
             assert node._timeline.take(1_000_000_000, 0) == (False, [])
     assert OpenVIOSLAMNode._advance_to(node, SimpleNamespace(sec=1, nanosec=965_000_000), 0)
+    node._spatial.clear.assert_called_once()
     assert node._camera_recoveries == 1 and node._timeline.resets == 0
     assert node._prev_img is None and not node._visual_flow_valid
     assert not node._last_zupt_applied and state.n_cameras == 0

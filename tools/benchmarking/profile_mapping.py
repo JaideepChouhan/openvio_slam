@@ -8,6 +8,8 @@ published frames also show elapsed time from IMU advance through publication.
 Camera transport, JPEG decoding and other ROS nodes are excluded.
 MetricMotion.update includes the nested attitude and position anchor stages.
 Do not sum their times into the total a second time.
+Use --pace-15fps on a 15 FPS bag to space image arrivals in wall time.
+This preserves the bag order and timestamps and does not simulate queue loss.
 Add --parallax-audit to inspect the widest ray pairs and repeat triangulation
 at 1 and 0.5 degrees. These extra computations invalidate service timings.
 """
@@ -27,6 +29,7 @@ from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
 from openvio_slam.estimator.msckf import MSCKF
 from openvio_slam.map.reference_tracks import ReferenceTracks
+from openvio_slam.map.spatial_tracks import SpatialTracks
 from openvio_slam.map.scale_refinement import ScaleRefinement
 from openvio_slam.map.triangulator import Triangulator
 from openvio_slam.frontend.feature_manager import FeatureManager
@@ -54,13 +57,36 @@ def ray_pairs(rotations, centers, observations):
     return np.degrees(angles), baseline, bound
 
 
+class Indoor15Events(list):
+    """Space input images before the service timer, preserving all IMU events."""
+
+    def __iter__(self):
+        deadline = None
+        for event in super().__iter__():
+            if event[1] == '/image':
+                now = time.perf_counter()
+                if deadline is not None and deadline > now:
+                    time.sleep(deadline - now)
+                # Rebase after an overrun rather than injecting a catch-up burst.
+                deadline = max(now, deadline or now) + 1/15
+            yield event
+
+
 def main():
     if os.environ.get("ROS_DOMAIN_ID") == "0":
         raise SystemExit("Use an unused replay domain")
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--pace-15fps', action='store_true')
     parser.add_argument('--exclude-board', type=Path)
     extra, remaining = parser.parse_known_args()
     sys.argv[1:] = remaining
+    if extra.pace_15fps:
+        original_replay = benchmark_vio.replay
+
+        def paced_replay(node, events, *args, **kwargs):
+            return original_replay(node, Indoor15Events(events), *args, **kwargs)
+
+        benchmark_vio.replay = paced_replay
     if extra.exclude_board:
         from tools.benchmarking.natural_replay import background_mask, exclude_target
         with np.load(extra.exclude_board, allow_pickle=False) as cache:
@@ -75,6 +101,7 @@ def main():
         print('Fraction excluded from ORB and KLT', float(np.mean(mask == 0)))
     calls = defaultdict(list)
     points = {}
+    occupancy = []
     fields = ('visible', 'parallax', 'finite', 'positive_depth', 'in_front', 'reprojection')
     tracks = dict.fromkeys((*fields, 'tested', 'accepted'), 0)
     trials = {}
@@ -127,6 +154,8 @@ def main():
                 if method == '_publish_odometry':
                     stamp = args[0]
                     service_ms.append((time.perf_counter_ns()-frame['start'])/1e6)
+                    extra = self._spatial.n_active if self._spatial is not None else 0
+                    occupancy.append((self._feature_mgr.n_active + extra, extra))
                     slowest.append(dict(stamp_ns=stamp.sec*10**9 + stamp.nanosec,
                                         wall_ms=service_ms[-1],
                                         thread_ms=(end-frame['cpu'])/1e6,
@@ -157,6 +186,7 @@ def main():
             instrument(owner, method)
     instrument(AttitudeAnchor, 'update', 'attitude_anchor')
     instrument(MetricMotion, '_align_camera', 'position_anchor')
+    instrument(SpatialTracks, 'update', 'spatial_tracks')
     instrument(ReferenceTracks, 'update', 'reference_tracks')
     instrument(ScaleRefinement, 'update', 'revise_depths')
     instrument(ScaleRefinement, 'record', 'retain_depths')
@@ -170,7 +200,11 @@ def main():
             tracks['exact_range_below_10cm_at_2deg'] = int((bound[selected] < .1).sum())
     service = {}
     if service_ms:
-        service = dict(n=len(service_ms), p95_ms=np.percentile(service_ms, 95),
+        total, spatial = np.asarray(occupancy).T
+        points.update(combined_active_peak=int(total.max()), spatial_peak=int(spatial.max()),
+                      spatial_mean=float(spatial.mean()))
+        service = dict(n=len(service_ms), paced_15fps=extra.pace_15fps,
+                       p95_ms=np.percentile(service_ms, 95),
                        p99_ms=np.percentile(service_ms, 99), max_ms=max(service_ms),
                        over_15fps_budget=sum(ms > 1000/15 for ms in service_ms))
     print(json.dumps(dict(points=points, tracks=tracks, support=support, parallax_trials=trials,

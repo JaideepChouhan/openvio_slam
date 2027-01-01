@@ -87,6 +87,7 @@ def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
     assert node._view_recovery is True
     assert node._scale_ramp is True
     assert node._reference_mapping is True
+    assert node._spatial_mapping is True
     node.get_parameter.return_value.value += '.missing'
     with pytest.raises(FileNotFoundError):
         Node._load_config(node)
@@ -175,3 +176,7 @@ def test_position_reference_requires_attitude_reference(tmp_path):
     path.write_text('map:\n  reference_tracks: true\n')
     OpenVIOSLAMNode._load_config(node)
     assert node._reference_mapping is False
+    assert node._spatial_mapping is False
+    path.write_text('map:\n  spatial_tracks: "true"\n')
+    with pytest.raises(ValueError, match='spatial_tracks must be boolean'):
+        OpenVIOSLAMNode._load_config(node)

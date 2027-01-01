@@ -49,7 +49,7 @@ def test_live_depth_trace_matches_original_image_and_applies_only_revisions():
     from tools.benchmarking.live_depth import DepthTrace
 
     node = NS(_frame_id=0, _initialized=True, _camera_offset_ns=-100,
-              _motion=NS(active=True), _feature_mgr=NS(n_active=10), _map_pts_count=0,
+              _motion=NS(active=True), _spatial=NS(n_active=5), _feature_mgr=NS(n_active=10), _map_pts_count=0,
               _camera_model=NS(cx=320., cy=240., fx=500., fy=500.))
     trace = DepthTrace()
     trace.attach(node)
@@ -68,6 +68,7 @@ def test_live_depth_trace_matches_original_image_and_applies_only_revisions():
     trace.save(stream)
     stream.seek(0)
     with np.load(stream) as z:
+        assert z["spatial_tracks"].tolist() == [5, 5]
         assert z['map_image_ns'].tolist() == [1_000_000_125]
         assert z['map_admit_ns'].tolist() == [1_000_000_190]
         np.testing.assert_array_equal(z['map_ray_ns'], z['image_ns'])
