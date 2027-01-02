@@ -49,6 +49,24 @@ def worker(args):
         vio_node.OpenVIOSLAMNode._process_frame = process
 
 
+def check_frames(stamps, states, mapped, transforms):
+    """Verify the ROS frame chain at every pose, independent of arrival order."""
+    from scipy.spatial.transform import Rotation
+    if set(stamps) != mapped.keys() or set(stamps) != transforms.keys():
+        raise ValueError('Different timestamps in /odom, /openvio/map_odom or map -> odom')
+    pose = np.array([mapped[t] for t in stamps])
+    tf = np.array([transforms[t] for t in stamps])
+    align = Rotation.from_quat(tf[:, [4, 5, 6, 3]])
+    local = Rotation.from_quat(states[:, [7, 8, 9, 6]])
+    rotation = Rotation.from_quat(pose[:, [4, 5, 6, 3]])
+    delta = align.apply(states[:, :3]) + tf[:, :3] - pose[:, :3]
+    linear = float(np.linalg.norm(delta, axis=1).max())
+    angular = float((rotation.inv() * align * local).magnitude().max())
+    if not (linear < 1e-8 and angular < 1e-8):
+        raise ValueError(f'Inconsistent TF composition ({linear} m, {angular} rad)')
+    return pose, tf, dict(max_m=linear, max_rad=angular)
+
+
 def source(args):
     import rclpy
     from scipy.spatial.transform import Rotation
@@ -74,7 +92,28 @@ def source(args):
     node = rclpy.create_node('queue_replay')
     poses, stamps, ages = [], [], []
 
+    mapped, transforms = {}, {}
+
+    def record(table, header, p, q):
+        stamp = header.stamp
+        key = stamp.sec*10**9 + stamp.nanosec - delta - shift
+        if key in table:
+            raise ValueError('Duplicate frame timestamp')
+        table[key] = [p.x, p.y, p.z, q.w, q.x, q.y, q.z]
+
+    def receive_map(msg):
+        if (msg.header.frame_id, msg.child_frame_id) != ('map', 'base_link'):
+            raise ValueError('Unexpected map pose frames')
+        record(mapped, msg.header, msg.pose.pose.position, msg.pose.pose.orientation)
+
+    def receive_tf(msg):
+        for tr in msg.transforms:
+            if (tr.header.frame_id, tr.child_frame_id) == ('map', 'odom'):
+                record(transforms, tr.header, tr.transform.translation, tr.transform.rotation)
+
     def receive(msg):
+        if args.verify_frames and (msg.header.frame_id, msg.child_frame_id) != ('odom', 'base_link'):
+            raise ValueError('Unexpected local pose frames')
         h = msg.header.stamp
         ns = h.sec*10**9+h.nanosec
         ages.append((time.time_ns()-ns)/1e6)
@@ -86,6 +125,10 @@ def source(args):
     try:
         pubs = {name: node.create_publisher(kind, name, 100 if name == '/imu' else 10)
                 for name, kind in kinds.items()}
+        if args.verify_frames:
+            from tf2_msgs.msg import TFMessage
+            node.create_subscription(Odometry, '/openvio/map_odom', receive_map, 100)
+            node.create_subscription(TFMessage, '/tf', receive_tf, 100)
         node.create_subscription(Odometry, '/odom', receive, 100)
         deadline = time.monotonic()+10
         time.sleep(1.5)
@@ -114,8 +157,13 @@ def source(args):
         raise ValueError('Need an ordered odometry stream')
     states = np.asarray(poses, dtype=float)
     states[:, 3:6] = Rotation.from_quat(states[:, [7, 8, 9, 6]]).apply(states[:, 3:6])
+    extra = {}
+    if args.verify_frames:
+        pose, tf, residual = check_frames(stamps, states, mapped, transforms)
+        extra.update(map_pose=pose, map_from_odom=tf)
+        print(json.dumps(dict(tf_residual=residual)))
     with args.output.open('xb') as f:
-        np.savez(f, image_ns=stamps, states=states, age_ms=ages)
+        np.savez(f, image_ns=stamps, states=states, age_ms=ages, **extra)
     print(json.dumps(dict(odom=len(stamps), age_ms_p50_p95_max=np.percentile(
         ages, [50, 95, 100]).tolist(), max_gap_ms=float(np.diff(stamps).max()/1e6))))
 
@@ -129,6 +177,8 @@ def main():
     run.add_argument('--stall-ms', type=int, default=300)
     run.add_argument('--pause-at', nargs='+', type=float, default=[])
     send = sub.add_parser('source')
+    send.add_argument('--verify-frames', action='store_true',
+                      help='Save and verify map pose and map -> odom at every local pose')
     send.add_argument('bag')
     send.add_argument('output', type=Path)
     args = parser.parse_args()

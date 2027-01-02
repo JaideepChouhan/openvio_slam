@@ -3,6 +3,7 @@
 Pass the same arguments as tools/benchmark_vio.py. Run from the checkout root.
 Add --exclude-board CORNERS.npz to mask the checkerboard for ORB and KLT.
 The full image is still available to other subsystems such as the view anchor.
+Add --exclude-reference too to reject thumbnail matches over the same region.
 Stage times are calling-thread CPU per method invocation. The five slowest
 published frames also show elapsed time from IMU advance through publication.
 Camera transport, JPEG decoding and other ROS nodes are excluded.
@@ -34,6 +35,7 @@ from openvio_slam.map.scale_refinement import ScaleRefinement
 from openvio_slam.map.triangulator import Triangulator
 from openvio_slam.frontend.feature_manager import FeatureManager
 from openvio_slam.frontend.undistortion import PinholeCameraModel
+from openvio_slam.utils.quaternion import rot_to_quat
 import numpy as np
 
 
@@ -77,8 +79,13 @@ def main():
         raise SystemExit("Use an unused replay domain")
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument('--pace-15fps', action='store_true')
+    parser.add_argument('--trace-local', type=Path,
+                        help='Save local odometry and map alignment at published frames (NPZ)')
     parser.add_argument('--exclude-board', type=Path)
+    parser.add_argument('--exclude-reference', action='store_true')
     extra, remaining = parser.parse_known_args()
+    if extra.exclude_reference and not extra.exclude_board:
+        parser.error('--exclude-reference needs --exclude-board')
     sys.argv[1:] = remaining
     if extra.pace_15fps:
         original_replay = benchmark_vio.replay
@@ -88,9 +95,21 @@ def main():
 
         benchmark_vio.replay = paced_replay
     if extra.exclude_board:
-        from tools.benchmarking.natural_replay import background_mask, exclude_target
+        from tools.benchmarking.natural_replay import allowed, background_mask, exclude_target
         with np.load(extra.exclude_board, allow_pickle=False) as cache:
             mask = background_mask(cache)
+        if extra.exclude_reference:
+            original_fit = AttitudeAnchor._rotation
+
+            def background_fit(anchor, p, q):
+                # The reference uses pyrDown. Reject both endpoints before
+                # fitting, and keep the same subset for translation and mapping.
+                keep = allowed(mask, 2*p) & allowed(mask, 2*q)
+                anchor.match_ids = anchor.match_ids[keep]
+                anchor.pair = p[keep], q[keep]
+                return original_fit(anchor, *anchor.pair)
+
+            AttitudeAnchor._rotation = background_fit
         replay = benchmark_vio.replay
 
         def masked_replay(node, events, *args, **kwargs):
@@ -124,6 +143,9 @@ def main():
     node = benchmark_vio.OpenVIOSLAMNode
     slowest = []
     service_ms = []
+    local_trace = []
+    local_stamps = []
+    trace_path = extra.trace_local
     frame = {}
 
     def instrument(owner, method, label=None):
@@ -154,6 +176,13 @@ def main():
                 if method == '_publish_odometry':
                     stamp = args[0]
                     service_ms.append((time.perf_counter_ns()-frame['start'])/1e6)
+                    if trace_path is not None:
+                        local = self._local
+                        if local is None or self._motion is None:
+                            raise ValueError('--trace-local requires metric motion and confirm_stops')
+                        local_stamps.append(stamp.sec*10**9 + stamp.nanosec - self._camera_offset_ns)
+                        local_trace.append((local.position, rot_to_quat(local.rotation),
+                                            self._motion.heading, local.held))
                     extra = self._spatial.n_active if self._spatial is not None else 0
                     occupancy.append((self._feature_mgr.n_active + extra, extra))
                     slowest.append(dict(stamp_ns=stamp.sec*10**9 + stamp.nanosec,
@@ -191,6 +220,13 @@ def main():
     instrument(ScaleRefinement, 'update', 'revise_depths')
     instrument(ScaleRefinement, 'record', 'retain_depths')
     benchmark_vio.main()
+    if trace_path is not None:
+        if not local_trace:
+            raise ValueError('No local odometry published')
+        positions, quaternions, yaw, held = zip(*local_trace)
+        with trace_path.open('xb') as stream:
+            np.savez(stream, image_ns=local_stamps, position=positions,
+                     quaternion=quaternions, heading_rad=yaw, held=held)
     if pairs:
         angles, baseline, bound = np.concatenate(pairs).T
         selected = angles >= 2.

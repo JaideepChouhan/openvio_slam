@@ -42,6 +42,7 @@ estimator:
   metric_motion: true
   attitude_anchor: true  # One near-frontal reference for relative output attitude
   position_anchor: true  # Use the same view only with corroborated metric depth
+  align_heading: true  # Register the active MSCKF window to relative visual yaw
   view_recovery: true  # Reuse calibrated depth only while that view still matches
   window_size: 12
 imu:
@@ -63,6 +64,7 @@ constraints:
   planar_vz_noise: 0.05
   # Require two independent still windows to replace an inconsistent gyro prior.
   rest_bias_s: 3.0
+  confirm_stops: true  # Separate map corrections from local motion during verified stops
   zupt_dwell_s: 0.2
   zupt_gyro_var_threshold: 0.1
   zupt_max_rate: 0.5

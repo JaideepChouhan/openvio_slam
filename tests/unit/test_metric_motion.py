@@ -133,7 +133,7 @@ def test_ros_uses_output_pose_for_odometry_path_tf_and_body_twist():
     m, s, o = rig()
     o.R = Rotation.from_euler('z', .1).as_matrix()
     frame(m, s, o, np.array([.01, .02, 0.]), .6)
-    node = Mock(_motion=m, _msckf=SimpleNamespace(state=s), _path=Path())
+    node = Mock(_motion=m, _local=None, _msckf=SimpleNamespace(state=s), _path=Path())
     node._pub_path.get_subscription_count.return_value = 1
     OpenVIOSLAMNode._publish_odometry(node, Time())
     odom = node._pub_odom.publish.call_args.args[0]
@@ -333,3 +333,33 @@ def test_position_match_requires_fresh_consistent_metric_evidence_and_slews():
     m.active = False
     observe(12, .04)
     assert m._previous_match is None
+
+
+def test_ros_stop_keeps_local_path_and_twist_fixed_while_map_moves():
+    pytest.importorskip('rclpy')
+    from unittest.mock import Mock
+    from builtin_interfaces.msg import Time
+    from nav_msgs.msg import Path
+    from openvio_slam.estimator.local_odometry import LocalOdometry
+    from openvio_slam.ros.vio_node import OpenVIOSLAMNode
+
+    m, s, o = rig()
+    local = LocalOdometry()
+    local.update(np.eye(3), np.zeros(3), False)
+    frame(m, s, o, np.array([.01, .02, 0.]), .6)
+    assert np.linalg.norm(m.velocity) > 0 and np.linalg.norm(m.position) > 0
+    local.update(m.rotation, m.position, True)
+    node = Mock(_motion=m, _local=local, _msckf=SimpleNamespace(state=s), _path=Path())
+    node._pub_map_odom.get_subscription_count.return_value = 1
+    OpenVIOSLAMNode._publish_odometry(node, Time(sec=2))
+    mapped = node._pub_map_odom.publish.call_args.args[0]
+    odom = node._pub_odom.publish.call_args.args[0]
+    correction, body = node._tf_broadcaster.sendTransform.call_args.args[0]
+    assert correction.header.stamp == body.header.stamp == mapped.header.stamp == odom.header.stamp
+    assert (mapped.header.frame_id, odom.header.frame_id) == ('map', 'odom')
+    assert node._path.poses[-1].pose == odom.pose.pose
+    p, v = odom.pose.pose.position, odom.twist.twist.linear
+    np.testing.assert_array_equal([p.x, p.y, p.z, v.x, v.y, v.z], np.zeros(6))
+    p = mapped.pose.pose.position
+    np.testing.assert_allclose([p.x, p.y, p.z], m.position)
+    assert mapped.twist == odom.twist

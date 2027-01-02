@@ -14,6 +14,7 @@ if __name__ == "__main__":
 
 import rclpy
 from rclpy.node import Node
+from rclpy.executors import ExternalShutdownException
 from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 
@@ -41,6 +42,8 @@ from openvio_slam.imu.accel import AccelCalibration
 from openvio_slam.estimator.visual_velocity import VisualVelocity
 from openvio_slam.estimator.attitude_anchor import AttitudeAnchor
 from openvio_slam.estimator.metric_motion import MetricMotion
+from openvio_slam.estimator.local_odometry import LocalOdometry
+from openvio_slam.utils.quaternion import rot_to_quat
 from openvio_slam.map.reference_tracks import ReferenceTracks
 from openvio_slam.map.spatial_tracks import SpatialTracks
 from openvio_slam.map.scale_refinement import ScaleRefinement
@@ -51,6 +54,7 @@ from openvio_slam.constraints.planar import PlanarConstraint
 
 class OpenVIOSLAMNode(Node):
     _spatial = None
+    _local = None
 
     def __init__(self):
         super().__init__('openvio_slam')
@@ -119,6 +123,9 @@ class OpenVIOSLAMNode(Node):
 
         # Publishers
         self._pub_odom = self.create_publisher(Odometry, '/odom', reliable_qos)
+        if self._metric_motion and config['constraints']['confirm_stops']:
+            self._pub_map_odom = self.create_publisher(Odometry, '/openvio/map_odom', reliable_qos)
+            self._local = LocalOdometry()
         self._pub_pts = self.create_publisher(PointCloud2, '/openvio/map_points', reliable_qos)
         self._pub_path = self.create_publisher(Path, '/openvio/path', reliable_qos)
         self._tf_broadcaster = TransformBroadcaster(self)
@@ -237,6 +244,9 @@ class OpenVIOSLAMNode(Node):
         self._position_anchor = es.get('position_anchor', False)
         if type(self._position_anchor) is not bool or (self._position_anchor and not self._anchor_enabled):
             raise ValueError('position_anchor requires attitude_anchor')
+        self._align_heading = es.get('align_heading', False)
+        if type(self._align_heading) is not bool or (self._align_heading and not self._position_anchor):
+            raise ValueError('align_heading requires position_anchor')
         self._view_recovery = es.get('view_recovery', False)
         if type(self._view_recovery) is not bool or (self._view_recovery and not self._position_anchor):
             raise ValueError('view_recovery requires position_anchor')
@@ -292,6 +302,7 @@ class OpenVIOSLAMNode(Node):
             'constraints': {
                 'gravity': im.get('gravity', 9.81),
                 'rest_bias_s': co.get('rest_bias_s'),
+                'confirm_stops': co.get('confirm_stops', False),
                 'zupt_quiet_rate': co.get('zupt_quiet_rate', .05),
                 'zupt_steady_band': co.get('zupt_steady_band', .005),
                 'zupt_max_rate': co.get('zupt_max_rate', .5),
@@ -447,6 +458,8 @@ class OpenVIOSLAMNode(Node):
         self._anchor_generation = None
         self._velocity_observer = self._visual_sample = None
         self._motion = None
+        if self._local is not None:
+            self._local = LocalOdometry()
         self._retired_pts = None
         self._initializer = VIOInitializer(self._config['init'])
         self._zupt = ZUPTDetector(self._config['constraints'])
@@ -666,6 +679,10 @@ class OpenVIOSLAMNode(Node):
                 if self._velocity_observer is not None:
                     self._velocity_observer.bias = self._msckf.state.b_g.copy()
                 self.get_logger().info(f"Stationary gyro bias renewed (count={rest.renewals})")
+        if self._local is not None and self._motion is not None:
+            self._local.update(self._motion.rotation, self._motion.position,
+                               rest.fixed_view and self._zupt.is_stationary()
+                               and self._visual_flow_valid)
         self._publish_odometry(stamp)
         self._prev_img = gray.copy()
         self._frame_times.append(time.time() - t0)
@@ -774,6 +791,7 @@ class OpenVIOSLAMNode(Node):
                 self._motion = MetricMotion(self._msckf.state, self._velocity_observer,
                                             self._map_limits, now_ns, attitude_anchor=anchor,
                                             position_anchor=self._position_anchor,
+                                            align_heading=self._align_heading,
                                             view_recovery=self._view_recovery)
                 if self._reference_mapping:
                     self._reference_tracks = ReferenceTracks(self._map_limits)
@@ -946,6 +964,11 @@ class OpenVIOSLAMNode(Node):
         q = output.quaternion if output else s.q_GI
         p = output.position if output else s.p_GI
         v = output.rotation.T @ output.velocity if output else s.R_GI.T @ s.v_GI
+        local = self._local if output else None
+        if local is not None:
+            if local.held:
+                v = np.zeros(3)
+            q, p = rot_to_quat(local.rotation), local.position
 
         odom = Odometry()
         odom.header.stamp = stamp
@@ -974,7 +997,28 @@ class OpenVIOSLAMNode(Node):
         tf_msg.transform.rotation.x = float(q[1])
         tf_msg.transform.rotation.y = float(q[2])
         tf_msg.transform.rotation.z = float(q[3])
-        self._tf_broadcaster.sendTransform(tf_msg)
+        if local is None:
+            self._tf_broadcaster.sendTransform(tf_msg)
+        else:
+            rotation, offset = local.map_from_odom
+            correction = TransformStamped()
+            correction.header.stamp = stamp
+            correction.header.frame_id = 'map'
+            correction.child_frame_id = 'odom'
+            t, r = correction.transform.translation, correction.transform.rotation
+            t.x, t.y, t.z = map(float, offset)
+            r.w, r.x, r.y, r.z = map(float, rot_to_quat(rotation))
+            self._tf_broadcaster.sendTransform([correction, tf_msg])
+            if self._pub_map_odom.get_subscription_count():
+                mapped = Odometry()
+                mapped.header.stamp = stamp
+                mapped.header.frame_id = 'map'
+                mapped.child_frame_id = 'base_link'
+                mapped.twist = odom.twist
+                t, r = mapped.pose.pose.position, mapped.pose.pose.orientation
+                t.x, t.y, t.z = map(float, output.position)
+                r.w, r.x, r.y, r.z = map(float, output.quaternion)
+                self._pub_map_odom.publish(mapped)
 
         ps = PoseStamped()
         ps.header = odom.header
@@ -995,6 +1039,10 @@ class OpenVIOSLAMNode(Node):
             if count == 0:
                 return
             pts_arr = self._map_points[:count].copy()
+            # Keep the existing /odom, path and dashboard cloud in one frame.
+            if self._local is not None:
+                rotation, offset = self._local.map_from_odom
+                pts_arr = ((pts_arr - offset) @ rotation).astype(np.float32)
 
         N = pts_arr.shape[0]
         if not np.all(np.isfinite(pts_arr)):
@@ -1081,7 +1129,7 @@ def main(args=None):
         f"OpenCV threads={cv2.getNumThreads()}")
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()

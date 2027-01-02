@@ -135,3 +135,35 @@ def test_zero_rate_uses_consistent_transition_and_releases():
 def test_reject_invalid_windows(duration):
     with pytest.raises(ValueError, match='rest_bias_s'):
         RestBias(duration)
+
+
+def test_confirmed_stop_without_bias_shift_releases_on_real_rotation():
+    s = Scene()
+    s.rest.confirm_stops = True
+    s.advance(.5, 0.)
+    assert s.rest.fixed_view and not s.rest.holding
+    s.advance(2.5, 0.)
+    assert s.rest.fixed_view and not s.rest.holding and not s.rest.pending and not s.rest.renewals
+    assert not s.rest.sample(np.array([0., 0., .03]), .01, .01, s.f.state.b_g)
+    assert not s.rest.holding and not s.rest.fixed_view
+
+
+def test_stop_evidence_expires_on_subpixel_creep_and_missing_frames():
+    s = Scene()
+    s.rest.confirm_stops = True
+    s.advance(3, 0.)
+    s.shift = .5
+    s.advance(.5, .001)
+    assert not s.rest.holding and not s.rest.fixed_view
+    s.shift = 0.
+    s.advance(3.5, 0.)
+    assert s.rest.fixed_view and not s.rest.holding
+    s.time += 200_000_000
+    s.frame()
+    assert not s.rest.holding and not s.rest.fixed_view
+
+
+@pytest.mark.parametrize('config', [{'confirm_stops': True}, {'confirm_stops': 'true', 'rest_bias_s': 3}])
+def test_require_explicit_stop_window_and_boolean(config):
+    with pytest.raises(ValueError, match='confirm_stops'):
+        ZUPTDetector(config)

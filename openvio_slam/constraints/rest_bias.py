@@ -17,16 +17,18 @@ class RestBias:
     MIN_POINTS = 15
     MAX_POINTS = 32
 
-    def __init__(self, seconds):
+    def __init__(self, seconds, *, confirm_stops=False):
         if type(seconds) not in (int, float) or not 2 <= seconds <= 10:
             raise ValueError("rest_bias_s must be between 2 and 10 seconds")
         self.window_ns = round(seconds * 1e9)
+        self.confirm_stops = confirm_stops
         self.total = np.zeros(3)
         self.renewals = 0
         self.reset()
 
     def reset(self):
         self.image = self.points = None
+        self.fixed_view = False
         self.holding = self.pending = False
         self.duration = 0.
         self.total.fill(0.)
@@ -48,6 +50,8 @@ class RestBias:
 
     def frame(self, ns, gray, points, valid, flow, klt, estimator, stationary):
         """Return True only when a fresh bias prior has been installed."""
+        if self.confirm_stops and self.image is not None and ns - self.seen > 150_000_000:
+            self.reset()
         if flow is not None and not 0 <= flow <= self.MAX_FLOW:
             self.reset()
             return False
@@ -67,7 +71,8 @@ class RestBias:
             self.reset()
             return False
         complete = ns - self.start >= self.window_ns
-        if not complete and (not self.holding or ns - self.checked < self.CHECK_NS):
+        if not complete and (not (self.holding or self.confirm_stops)
+                             or ns - self.checked < self.CHECK_NS):
             return False
         tracked, ok = klt.track(self.image, gray, self.points)
         self.checked = ns
@@ -75,6 +80,7 @@ class RestBias:
                 not np.median(np.linalg.norm(tracked[ok] - self.points[ok], axis=1)) < self.MAX_SHIFT):
             self.reset()
             return False
+        self.fixed_view = True
         if not complete:
             return False
         if self.duration < (ns - self.start) * 1e-9 * (2/3):
@@ -93,9 +99,8 @@ class RestBias:
             estimator.renew_gyro_bias(mean, variance)
             self.renewals += 1
         self.pending = shifted and not renewed
-        # Only a detected shift justifies changing the motion model.
-        # Once the bias has moved, confirm each subsequent long stop
-        # before suspending angular integration for this session.
+        # A fixed view can suppress local map jumps, but cannot by itself
+        # justify changing gyro propagation. Keep the bias-shift requirement.
         self.holding = self.pending or self.renewals > 0
         self.total.fill(0.)
         self.duration = 0.

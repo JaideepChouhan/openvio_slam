@@ -49,7 +49,7 @@ def motion_errors(t, truth, states):
     return result
 
 
-def errors(stamps, wc, board, traces, ic, arm, *, motion=False):
+def errors(stamps, wc, board, traces, ic, arm, *, motion=False, heading=False):
     """Use one rigid alignment at startup. Never estimate a scale factor."""
     mask = np.ones(len(stamps), dtype=bool)
     for ts, x in traces.values():
@@ -83,11 +83,37 @@ def errors(stamps, wc, board, traces, ic, arm, *, motion=False):
                             vertical_rms_m=float(np.sqrt(mse[2])),
                             end_m=float(np.linalg.norm(err[end].mean(0))),
                             rms_deg=float(np.mean(angle**2)**.5))
+        if heading:
+            world_error = (gc * (gw * wc).inv()).as_rotvec(degrees=True)
+            result[name]['heading_rms_deg'] = float(np.mean(world_error[:, 2]**2)**.5)
         if motion:
             # Reference IMU origin in G, including the rotating lever arm.
             truth = gw.apply(pc - (wc*ic.inv()).apply(arm))
             result[name]['motion'] = motion_errors(t, truth, states)
     return dict(common=len(t), span_s=float((t[-1]-t[0])*1e-9), traces=result)
+
+
+def frame_traces(run, local):
+    """Score both ROS frames and isolate the heading registration.
+
+    Historical replay files can include one initialization state before
+    the first ROS publication. At initialization the frames coincide.
+    """
+    t = run['image_ns']
+    stamps = local['image_ns']
+    if not len(stamps) or len(t)-len(stamps) not in (0, 1) or not np.array_equal(
+            t[-len(stamps):], stamps):
+        raise ValueError('Local timestamps must match every published frame')
+    sl = slice(-len(stamps), None)
+    odom = run['states'].copy()
+    odom[sl, :3] = local['position']
+    odom[sl, 6:10] = local['quaternion']
+    raw = run['filter_states'].copy()
+    attitude = Rotation.from_quat(raw[sl][:, [7, 8, 9, 6]])
+    undo = Rotation.from_euler('z', -local['heading_rad'])
+    raw[sl, 6:10] = (undo * attitude).as_quat()[:, [3, 0, 1, 2]]
+    return {'local': (t, odom), 'registered': (t, run['filter_states']),
+            'unaligned_attitude_only': (t, raw)}
 
 
 def main():
@@ -98,7 +124,11 @@ def main():
     parser.add_argument('--bag', help='Original MCAP directory for caches without epoch_ns')
     parser.add_argument('--motion', action='store_true',
                         help='Compare pose and twist on shared moving intervals')
+    parser.add_argument('--local', type=Path,
+                        help='Local trace of the last replay. Also score filter heading.')
     args = parser.parse_args()
+    if args.local and args.motion:
+        parser.error('Local trace contains poses only, no velocity')
     mount = yaml.safe_load(args.mount.read_text())['extrinsic']
     ic = Rotation.from_matrix(mount['R_IC'])
     arm = np.asarray(mount['p_IC'], dtype=float)
@@ -117,8 +147,21 @@ def main():
     for path in args.traces:
         with np.load(path, allow_pickle=False) as z:
             traces[str(path)] = z['image_ns'], z['states']
+            if args.local:
+                if path == args.traces[-1]:
+                    with np.load(args.local, allow_pickle=False) as local:
+                        traces.update(frame_traces(z, local))
+                elif 'filter_states' in z:
+                    traces[str(path) + '/filter'] = z['image_ns'], z['filter_states']
     stamps = epoch+np.rint(t*1e9).astype(np.int64)
-    print(json.dumps(errors(stamps, wc, board, traces, ic, arm, motion=args.motion), indent=2, allow_nan=False))
+    result = errors(stamps, wc, board, traces, ic, arm, motion=args.motion,
+                    heading=bool(args.local))
+    if args.local:
+        # Only the rotation has been undone, so position here has no meaning.
+        unaligned = result['traces']['unaligned_attitude_only']
+        result['traces']['unaligned_attitude_only'] = {
+            name: value for name, value in unaligned.items() if name.endswith('_deg')}
+    print(json.dumps(result, indent=2, allow_nan=False))
 
 
 if __name__ == '__main__':

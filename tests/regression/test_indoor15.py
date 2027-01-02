@@ -84,6 +84,8 @@ def test_perfect_dlt_and_degenerate_baseline(monkeypatch):
     assert node._imu_phase is True
     assert node._anchor_enabled is True
     assert node._position_anchor is True
+    assert node._align_heading is True
+    assert cfg["constraints"]["confirm_stops"] is True
     assert node._view_recovery is True
     assert node._scale_ramp is True
     assert node._reference_mapping is True

@@ -74,6 +74,32 @@ class VIOState:
     def get_camera_state(self, idx: int) -> CameraState:
         return self.camera_window[idx]
 
+    def align_heading(self, yaw):
+        """Rotate the active world frame about the current IMU, preserving gravity.
+
+        A fixed coordinate change, conditional on an external alignment.
+        Right attitude errors and sensor biases stay in their local axes.
+        World position and velocity errors (including clone positions)
+        transform on both sides of P. Never add information for reused pixels.
+        """
+        if not np.isfinite(yaw):
+            raise ValueError('Heading correction must be finite')
+        if yaw == 0.:
+            return
+        c, s = np.cos(yaw), np.sin(yaw)
+        q = np.array([np.cos(.5*yaw), 0., 0., np.sin(.5*yaw)])
+        rot = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]])
+        self.q_GI = quat_multiply(q, self.q_GI)
+        self.v_GI = rot @ self.v_GI
+        for cam in self.camera_window:
+            cam.q_GC = quat_multiply(q, cam.q_GC)
+            cam.p_GC = self.p_GI + rot @ (cam.p_GC - self.p_GI)
+        # Rotate just the XY rows/columns instead of two dense products.
+        starts = [3, 6, *range(self.IMU_DIM + 3, self.state_dim, self.CAM_DIM)]
+        rows = np.asarray(starts)[:, None] + np.arange(2)
+        self.P[rows] = rot[:2, :2] @ self.P[rows]
+        self.P[:, rows] = self.P[:, rows] @ rot[:2, :2].T
+
     def augment_with_camera(self, frame_id: int, R_IC: np.ndarray, p_IC: np.ndarray):
         """Add current IMU pose as a new camera state."""
         from ..utils.quaternion import rot_to_quat

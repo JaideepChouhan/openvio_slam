@@ -29,11 +29,16 @@ class MetricMotion:
     VIEW_TIMEOUT_NS = 500_000_000
 
     def __init__(self, state, observer, limits, ns, *, attitude_anchor=None, position_anchor=False,
-                 view_recovery=False):
+                 view_recovery=False, align_heading=False):
         if position_anchor and attitude_anchor is None:
             raise ValueError('position_anchor requires attitude_anchor')
         if view_recovery and not position_anchor:
             raise ValueError('view_recovery requires position_anchor')
+        if align_heading and not position_anchor:
+            raise ValueError('align_heading requires position_anchor')
+        self.align_heading = align_heading
+        self.heading = 0.
+        self.heading_rotation = np.eye(3)
         self.observer = observer
         self.limits = limits
         self.window = deque(maxlen=state.max_window)
@@ -210,7 +215,12 @@ class MetricMotion:
 
     def update(self, ns, state, sample, gray=None):
         o = self.observer
-        R = state.R_GI
+        # The reference estimates a *total* offset from the original inertial
+        # frame. Remove the previously applied part before asking it again.
+        inertial = state.R_GI
+        if self.align_heading:
+            inertial = self.heading_rotation.T @ inertial
+        R = inertial
         dt = (ns-self.ns)*1.e-9
         self.ns = ns
         was_active, was_recovered = self.active, self.recovered
@@ -236,7 +246,15 @@ class MetricMotion:
             if (self.view_recovery and not self.started
                     and self.attitude_anchor.refresh_startup(ns)):
                 self._view_center = self._previous_match = self._last_view = None
-            self.rotation = self.attitude_anchor.update(ns, gray, state.R_GI)
+            self.rotation = self.attitude_anchor.update(ns, gray, inertial)
+            if self.align_heading:
+                # Only yaw is a gauge freedom. The reference also stabilizes
+                # image roll for display, which must never rotate gravity.
+                yaw = self.attitude_anchor.offset[2]
+                if yaw != self.heading:
+                    state.align_heading(yaw - self.heading)
+                    self.heading = yaw
+                    self.heading_rotation = cv2.Rodrigues(np.array([0., 0., yaw]))[0]
         if self.position_anchor:
             # Use the same attitude for both directions of the lever-arm
             # transform. Keep alignment changes out of the physical twist.

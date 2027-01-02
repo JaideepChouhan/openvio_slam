@@ -62,3 +62,31 @@ def test_motion_score_separates_pose_gain_twist_and_rotating_arm():
     assert m['pose']['rmse_mps'] == pytest.approx(.05)
     assert m['twist']['gain'] == pytest.approx(1.)
     assert m['twist']['rmse_mps'] < 1.e-12
+
+
+def test_registered_heading_and_undo_use_gravity_axis_and_exact_stamps():
+    from tools.metric_drift import frame_traces
+
+    t = np.arange(71)*50_000_000
+    angle = np.zeros(len(t))
+    angle[10:] = .03
+    tilted = Rotation.from_euler('x', .8)
+    ic = Rotation.from_euler('y', .3)
+    gi = Rotation.from_euler('z', angle) * tilted
+    q = gi.as_quat()[:, [3, 0, 1, 2]]
+    x = np.zeros((len(t), 10))
+    x[:, 6:10] = q
+    run = dict(image_ns=t, states=x, filter_states=x)
+    local = dict(image_ns=t[1:], heading_rad=angle[1:],
+                 quaternion=q[1:], position=np.zeros((len(t)-1, 3)))
+    traces = frame_traces(run, local)
+    wc = Rotation.from_matrix(np.tile((tilted * ic).as_matrix(), (len(t), 1, 1)))
+    result = errors(t, wc, np.zeros((len(t), 3)), traces, ic, np.zeros(3), heading=True)
+    scores = result['traces']
+    assert scores['registered']['heading_rms_deg'] == pytest.approx(
+        np.degrees(np.mean(angle**2)**.5))
+    assert scores['unaligned_attitude_only']['heading_rms_deg'] < 1e-10
+    np.testing.assert_array_equal(x[:, 6:10], q)
+    local['image_ns'] = t[:-1]
+    with pytest.raises(ValueError, match='timestamps'):
+        frame_traces(run, local)

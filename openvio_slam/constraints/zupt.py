@@ -32,7 +32,10 @@ class ZUPTDetector:
                 or self.max_rate <= self.quiet_rate):
             raise ValueError("Invalid zero-velocity thresholds")
         window = config.get('rest_bias_s')
-        self.rest_bias = RestBias(window) if window is not None else None
+        confirm = config.get('confirm_stops', False)
+        if type(confirm) is not bool or (confirm and window is None):
+            raise ValueError('confirm_stops requires a rest_bias_s window')
+        self.rest_bias = RestBias(window, confirm_stops=confirm) if window is not None else None
         self.window_size = 20
         self._history = deque()
         self._sum_rate = self._sum_square = self._sum_force = 0.
