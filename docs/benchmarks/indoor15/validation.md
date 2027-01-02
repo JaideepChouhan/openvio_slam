@@ -1,5 +1,8 @@
 # Indoor15 regression check · January 2, 2027
 
+The [follow-up experiment](mixed-depth.md) replays this set after changing
+the reference plane fit. Results below preserve the original baseline.
+
 **Keep 15 FPS and the 80-track limit.** Six of ten checkerboard recordings
 met all three [pose targets](profile.md). The largest residual error was
 7.95 cm at the end of the blue-box run. That same run reproduced the

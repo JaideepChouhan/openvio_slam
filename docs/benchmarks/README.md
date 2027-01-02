@@ -1,5 +1,8 @@
 # Benchmark guide
 
+[Mixed-depth pose correction](indoor15/mixed-depth.md) explains why the
+39 cm run drifted and checks the fix against the same eleven recordings.
+
 [January 2 regression check](indoor15/validation.md) covers eleven recordings, pose and depth errors, and battery and AC timing.
 
 [Indoor15 targets](indoor15/profile.md) · [December 28](indoor15/dec-28.md) · [December 29](indoor15/dec-29.md) · [December 30](indoor15/dec-30.md) · [Pi budget](raspberry-pi/budget.md)

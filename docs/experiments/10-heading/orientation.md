@@ -49,6 +49,10 @@ without assigning all error to either sensor.
 
 ## What changed
 
+This section describes the initial 65% support rule. The
+[mixed-depth follow-up](../../benchmarks/indoor15/mixed-depth.md) adds
+a path for smaller groups of precise matches and a bounded retry.
+
 [AttitudeAnchor](../../../openvio_slam/estimator/attitude_anchor.py)
 retains one rectified 320 × 240 grayscale view (75 KiB of pixels) and
 up to 80 separate reference corners. Every 300 ms or more, it checks
