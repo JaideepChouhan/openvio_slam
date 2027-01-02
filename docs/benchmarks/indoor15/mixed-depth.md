@@ -203,7 +203,7 @@ Add `--match-odom --live-mask "$LIVE"` for the two continuous board
 recordings and the room route, with the corresponding live trace.
 Use `--pace-15fps` separately for camera cadence. For the ROS check,
 run `tools/benchmarking/queue_stress.py worker --stall-ms 0` and
-`tools/benchmarking/queue_stress.py source "$BAG" "$OUT"` as separate
+`tools/benchmarking/queue_stress.py source --no-split-imu "$BAG" "$OUT"` as separate
 Python processes in an isolated ROS domain with one OpenCV thread.
 The source preserves recorded arrival intervals. It can expose queue
 losses that the sequential harness cannot.

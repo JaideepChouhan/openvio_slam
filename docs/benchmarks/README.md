@@ -1,5 +1,8 @@
 # Benchmark guide
 
+[IMU timing at 15 FPS](indoor15/imu-timing.md) follows individual IMU samples
+through ROS replay and separates interpolation timeouts from camera queue losses.
+
 [Heading drift and stationary odometry](indoor15/heading-and-stops.md) separates
 local motion from map corrections and tests the result without board features.
 

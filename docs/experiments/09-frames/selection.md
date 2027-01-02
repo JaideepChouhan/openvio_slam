@@ -232,7 +232,7 @@ pixels. This temporary benchmark memory is outside the deployment budget.
 python3 tools/benchmarking/queue_stress.py worker --pause-at 12 24 42 --stall-ms 300 > worker.jsonl
 
 # Terminal two
-python3 tools/benchmarking/queue_stress.py source "$BAG" timed.npz
+python3 tools/benchmarking/queue_stress.py source --no-split-imu "$BAG" timed.npz
 python3 tools/benchmarking/metric_drift.py board.npz config/uno_phone_rig.yaml timed.npz --bag "$BAG"
 ```
 

@@ -282,6 +282,10 @@ differ from the earlier ROS test. We cannot attribute these losses to
 the estimator changes or claim a specific scheduling fault from these
 logs. The sequential test alone overstates delivery reliability.
 
+The [IMU timing follow-up](imu-timing.md) traces this failure. For the
+historical combined publisher below, add `--no-split-imu` to the source
+command in current checkouts.
+
 **Next test** — measure sensor arrival and callback times independently
 during repeated ROS runs. The current 50 ms IMU wait can expire despite
 a healthy recording. Establish what delays the right bracket before
