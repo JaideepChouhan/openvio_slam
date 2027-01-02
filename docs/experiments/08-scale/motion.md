@@ -252,7 +252,8 @@ python3 tools/benchmarking/indoor_report.py candidate.npz --cache "$CACHE" --bag
 For the native loss test, add `--live-mask online.npz` as described in
 [frame selection](../09-frames/selection.md). This removes recorded poses by
 timestamp and cannot simulate every live delay. To isolate the output
-layer on the current endpoint filter, set `metric_motion`, `attitude_anchor` and
+layer on the current endpoint filter, disable `constraints.confirm_stops`
+and set `align_heading`, `view_recovery`, `metric_motion`, `attitude_anchor` and
 `position_anchor` to false under `estimator` in a profile copy or inspect
 `filter_states` in the same replay.
 Keep the [Indoor15 acceptance plan](../../benchmarks/indoor15/profile.md) at 15 FPS. An independent

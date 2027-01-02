@@ -193,7 +193,7 @@ explains the timestamp selection. Use an unused ROS domain.
 ```bash
 export OPENBLAS_NUM_THREADS=1 ROS_DOMAIN_ID=87 ROS_LOCALHOST_ONLY=1
 out=$(mktemp -d)
-sed 's/view_recovery: true/view_recovery: false/' config/indoor15.yaml > "$out/after.yaml"
+sed 's/align_heading: true/align_heading: false/;s/confirm_stops: true/confirm_stops: false/;s/view_recovery: true/view_recovery: false/' config/indoor15.yaml > "$out/after.yaml"
 sed 's/position_anchor: true/position_anchor: false/' "$out/after.yaml" > "$out/before.yaml"
 for mode in before after
 do

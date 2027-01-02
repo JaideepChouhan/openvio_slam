@@ -188,7 +188,8 @@ python3 tools/benchmarking/route_holds.py replay.npz "$rig" marks.txt \
   --distance-cm 10 --audit-fallback
 ```
 
-With newer profiles disable `estimator.view_recovery` for this historical
+With newer profiles disable `estimator.align_heading`,
+`constraints.confirm_stops` and `estimator.view_recovery` for this historical
 benchmark. For the comparison copy the profile, set `estimator.position_anchor`
 to `false` and replay to another path. The commands above run without the
 local cooling pauses. The audit requires a matched trace ending in fallback

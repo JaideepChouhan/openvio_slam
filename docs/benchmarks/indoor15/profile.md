@@ -28,6 +28,12 @@ The [low-contrast follow-up](texture.md) uses local intensity changes
 to rank spare tracks. Use `map.spatial_ranking: grid` for the original
 spatial selection control.
 
+The [heading and stop experiment](heading-and-stops.md) separates local
+`/odom` from corrected `/openvio/map_odom`. Set `estimator.align_heading`
+and `constraints.confirm_stops` to false to reproduce the previous profile.
+Heading registration requires `position_anchor`. Stop confirmation requires
+`rest_bias_s`. Keep both options off for the older comparisons below.
+
 The current opt-in configuration also tests a [visual attitude reference](../../experiments/10-heading/orientation.md).
 It assumes a nearly frontal scene that the camera revisits. The
 [position correction](../../experiments/08-scale/position.md) reuses this view

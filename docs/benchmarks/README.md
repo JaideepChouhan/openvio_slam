@@ -1,5 +1,8 @@
 # Benchmark guide
 
+[Heading drift and stationary odometry](indoor15/heading-and-stops.md) separates
+local motion from map corrections and tests the result without board features.
+
 [Mixed-depth pose correction](indoor15/mixed-depth.md) explains why the
 39 cm run drifted and checks the fix against the same eleven recordings.
 
