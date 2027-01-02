@@ -32,13 +32,29 @@ class AttitudeAnchor:
 
     def _rotation(self, p, q):
         """Fit reference -> current rotation in calibrated camera axes."""
+        self._ray = None
         if len(p) < self.MIN_POINTS:
             return None
-        H, mask = cv2.findHomography(p, q, cv2.RANSAC, 1.2, maxIters=150, confidence=.99)
-        if H is None or not np.isfinite(H).all():
+        rotation = self._fit_plane(p, q, tight=False)
+        if rotation is not None:
+            return rotation
+        # Nearby and distant surfaces can have different parallax. Try
+        # once at half the pixel tolerance on the same bidirectional matches.
+        return self._fit_plane(p, q, tight=True)
+
+    def _fit_plane(self, p, q, *, tight):
+        H, mask = cv2.findHomography(p, q, cv2.RANSAC, .6 if tight else 1.2,
+                                     maxIters=150, confidence=.99)
+        if H is None or mask is None or not np.isfinite(H).all():
             return None
         good = mask.ravel() != 0
-        if good.sum() < max(self.MIN_POINTS, .65 * len(p)):
+        count = good.sum()
+        if count < self.MIN_POINTS or 3 * count < len(p):
+            return None
+        # Preserve the dominant-plane path. At the wider tolerance a
+        # minority plane needs more support and closer-to-rigid columns.
+        minority = not tight and count < .65 * len(p)
+        if minority and count < 24:
             return None
         x, y = p[good], q[good]
         # Reject narrow strips, large changes of viewpoint and poor fits.
@@ -46,7 +62,8 @@ class AttitudeAnchor:
                 np.median(np.linalg.norm(x-y, axis=1)) > 40):
             return None
         projected = cv2.perspectiveTransform(x[:, None], H)[:, 0]
-        if np.median(np.linalg.norm(projected-y, axis=1)) > .5:
+        tolerance = .3 if tight or minority else .5
+        if np.median(np.linalg.norm(projected-y, axis=1)) > tolerance:
             return None
         # For a fronto-parallel plane K^-1 H K ~ R + t e_z^T / depth.
         # Translation affects only column 3. Require near-equal singular
@@ -55,7 +72,7 @@ class AttitudeAnchor:
         if h[2, 2] <= 0 or np.linalg.det(h) <= 0:
             return None
         u, s, vt = np.linalg.svd(h[:, :2], full_matrices=False)
-        if s[1] <= 0 or s[0] > 1.05*s[1]:
+        if s[1] <= 0 or s[0] > (1.025 if minority else 1.05)*s[1]:
             return None
         # Retain the third column in the same projective scale as R.
         self._ray = h[:, 2] / (.5 * (s[0] + s[1]))

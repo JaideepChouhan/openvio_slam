@@ -26,6 +26,64 @@ def test_frontal_plane_separates_translation_rotation_and_outliers():
     assert anchor._rotation(strip, strip) is None
 
 
+def test_mixed_depth_plane_recovers_both_rotation_and_translation():
+    anchor = AttitudeAnchor(K, IC)
+    rng = np.random.default_rng(42)
+    p = rng.uniform([30, 30], [290, 210], size=(72, 2)).astype(np.float32)
+    rotation = Rotation.from_rotvec([.01, .03, -.02]).as_matrix()
+    t = np.array([.06, -.02, .01])
+    # 40 points on a front-facing wall, 32 at varying depths closer to
+    # the lens. All undergo the same rigid camera motion.
+    depth = np.r_[np.ones(40), rng.uniform(.4, .75, size=32)]
+    rays = np.c_[p, np.ones(len(p))] @ anchor.inverse.T
+    projected = (depth[:, None] * (rays @ rotation.T) + t) @ anchor.K.T
+    q = (projected[:, :2] / projected[:, 2:]).astype(np.float32)
+    np.testing.assert_allclose(anchor._rotation(p, q), rotation, atol=1.e-5)
+    np.testing.assert_allclose(anchor._ray, rotation[:, 2] + t, atol=1.e-5)
+
+
+def test_reference_fit_budget_and_stale_ray(monkeypatch):
+    anchor = AttitudeAnchor(K, IC)
+    p = np.mgrid[40:280:30, 30:210:30].reshape(2, -1).T.astype(np.float32)
+    calls = []
+
+    def fit(x, y, method, tolerance, **kwargs):
+        calls.append(tolerance)
+        mask = np.zeros(len(x), dtype=np.uint8)
+        mask[:support] = 1
+        return np.eye(3), mask
+
+    monkeypatch.setattr(cv2, 'findHomography', fit)
+    support = len(p)
+    np.testing.assert_allclose(anchor._rotation(p, p), np.eye(3))
+    assert calls == [1.2]
+    # A smaller group must pass the tight fit, with no new optical flow.
+    calls.clear()
+    support = 22
+    np.testing.assert_allclose(anchor._rotation(p, p), np.eye(3))
+    assert calls == [1.2, .6]
+    calls.clear()
+    support = 17
+    assert anchor._rotation(p, p) is None
+    assert calls == [1.2, .6]
+    assert anchor._ray is None
+    calls.clear()
+    assert anchor._rotation(p[:10], p[:10]) is None
+    assert not calls
+
+
+def test_minority_fit_rejects_small_or_inaccurate_consensus(monkeypatch):
+    anchor = AttitudeAnchor(K, IC)
+    p = np.mgrid[40:280:30, 20:220:20].reshape(2, -1).T.astype(np.float32)
+    mask = np.zeros(len(p), dtype=np.uint8)
+    mask[::4] = 1  # 20 matches, still less than a third of this view
+    monkeypatch.setattr(cv2, 'findHomography', lambda *a, **kw: (np.eye(3), mask))
+    assert anchor._rotation(p, p) is None
+    mask[::2] = 1
+    assert anchor._rotation(p, p + [.4, 0.]) is None
+    assert anchor._ray is None
+
+
 def test_blank_frames_do_not_anchor_or_repeat_work_between_checks():
     anchor = AttitudeAnchor(K, IC)
     for t in range(10):
